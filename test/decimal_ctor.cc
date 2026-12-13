@@ -97,3 +97,68 @@ TEST(DecimalConstructor, PrecisionAcrossStorageBoundaries) {
     }
   }
 }
+
+TEST(DecimalConstructor, DoublePrecisionDropAndZeroSignificand) {
+  EXPECT_TRUE(decimal(0.0).is_zero());
+  EXPECT_TRUE(decimal(-0.0).is_zero());
+  EXPECT_TRUE(decimal(0.0, math_context(4, round_mode::DOWN)).is_zero());
+  EXPECT_EQ(decimal(1.0).to_string(), "1");
+  EXPECT_EQ(decimal(2.0).to_string(), "2");
+  EXPECT_EQ(decimal(0.5).to_string(), "0.5");
+  EXPECT_EQ(decimal(3.0).to_string(), "3");
+  EXPECT_EQ(decimal(8.0).to_string(), "8");
+
+  const double samples[] = {1.0, 2.0, 3.0, 0.5, 0.1, 9999999.0, std::ldexp(1.0, 70), std::ldexp(1.0, 100)};
+  for (double value : samples) {
+    const decimal exact(value);
+    for (int digits : {1, 5, 12, 20}) {
+      for (round_mode mode : {round_mode::DOWN, round_mode::HALF_UP, round_mode::HALF_EVEN}) {
+        const math_context mc(digits, mode);
+        EXPECT_EQ(decimal(value, mc).compare_to(exact.round(mc)), 0) << value << " digits=" << digits;
+      }
+    }
+  }
+  EXPECT_EQ(decimal(9999999.0, math_context(1, round_mode::HALF_UP)).to_string(), "1E+7");
+}
+
+TEST(DecimalConstructor, IntegerAndStringPrecisionLoops) {
+  EXPECT_EQ(decimal(INT64_MIN, math_context(0)).compare_to(decimal(INT64_MIN)), 0);
+  EXPECT_EQ(decimal(INT64_MIN, math_context(19, round_mode::DOWN)).compare_to(decimal(INT64_MIN)), 0);
+  EXPECT_EQ(decimal(INT64_MIN, math_context(5, round_mode::HALF_UP))
+                .compare_to(decimal(INT64_MIN).round(math_context(5, round_mode::HALF_UP))),
+            0);
+  EXPECT_EQ(decimal(INT64_C(9999999), math_context(1, round_mode::HALF_UP)).to_string(), "1E+7");
+  EXPECT_EQ(decimal(std::int32_t{99999}, math_context(1, round_mode::HALF_UP)).to_string(), "1E+5");
+  EXPECT_EQ(decimal(std::int32_t{42}, math_context(0)).to_string(), "42");
+
+  EXPECT_EQ(decimal("9999999", math_context(1, round_mode::HALF_UP)).to_string(), "1E+7");
+  EXPECT_EQ(decimal(std::string(25, '1'), math_context(10, round_mode::DOWN)).precision(), 10);
+  EXPECT_EQ(decimal(std::string(40, '9'), math_context(20, round_mode::HALF_UP)).precision(), 20);
+  EXPECT_EQ(decimal::big_ten_to_the(-1).signum(), 0);
+  EXPECT_EQ(decimal::big_ten_to_the(0).to_string(), "1");
+  EXPECT_EQ(decimal::big_ten_to_the(3).to_string(), "1000");
+}
+
+TEST(DecimalConstructor, DoubleAndInt64Edges) {
+  EXPECT_EQ(decimal(0.0).to_string(), "0");
+  EXPECT_EQ(decimal(-0.0).signum(), 0);
+  EXPECT_EQ(decimal(-0.0).precision(), 1);
+  EXPECT_EQ(decimal(-8.0).to_string(), "-8");
+  EXPECT_EQ(decimal(std::ldexp(1.0, 10)).to_string(), "1024");
+  EXPECT_EQ(decimal(-0.5, math_context(2, round_mode::DOWN)).to_plain_string(), "-0.5");
+  const decimal wide(std::ldexp(1.0, 80), math_context(4, round_mode::HALF_EVEN));
+  EXPECT_EQ(wide.precision(), 4);
+  EXPECT_GT(wide.signum(), 0);
+  const double sub = std::numeric_limits<double>::denorm_min();
+  const decimal sub_exact(sub);
+  const decimal sub_rounded(sub, math_context(2, round_mode::HALF_UP));
+  const decimal neg_sub(-sub, math_context(3, round_mode::DOWN));
+  EXPECT_GT(sub_exact.signum(), 0);
+  EXPECT_LE(sub_rounded.precision(), 2);
+  EXPECT_LT(neg_sub.signum(), 0);
+  EXPECT_EQ(decimal(std::int32_t{999}, math_context(1, round_mode::HALF_UP)).to_string(), "1E+3");
+  EXPECT_EQ(decimal(INT64_MIN, math_context(3, round_mode::DOWN)).to_string(), "-9.22E+18");
+  EXPECT_EQ(decimal(INT64_MIN, math_context(1, round_mode::DOWN)).to_string(), "-9E+18");
+  EXPECT_EQ(decimal(INT64_MIN, math_context(19, round_mode::HALF_UP)).to_string(), "-9223372036854775808");
+  EXPECT_EQ(decimal(INT64_MIN, math_context(20, round_mode::HALF_EVEN)).to_plain_string(), "-9223372036854775808");
+}

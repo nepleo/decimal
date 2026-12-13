@@ -1,5 +1,4 @@
 # CMake build directories and user-local configuration
-/Build/
 /build/
 /build-*/
 /cmake-build-*/
@@ -26,3 +25,4 @@ compile_commands.json
 .vscode/
 *.swp
 *~
+/.agents/

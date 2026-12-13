@@ -55,4 +55,33 @@ TEST(BigintBit, LimbShiftsAndBorrow) {
   EXPECT_EQ(words[1], 0x7fffffffu);
 }
 
+TEST(BigintBit, ExtraShiftAndBitCountEdges) {
+  EXPECT_EQ(bigint::ZERO.shift_left(100).to_string(), "0");
+  EXPECT_EQ(bigint::ZERO.shift_right(100).to_string(), "0");
+  EXPECT_EQ(bigint("-1").shift_left(0).to_string(), "-1");
+  EXPECT_EQ(bigint("-1").bit_count(), 0);
+  EXPECT_EQ(bigint("0").bit_count(), 0);
+  EXPECT_EQ(bigint("-1").get_lowest_set_bit(), 0);
+  EXPECT_EQ(bigint::ONE.shift_left(200).get_lowest_set_bit(), 200);
+  EXPECT_EQ(bigint("-9").clear_bit(0).to_string(), "-10");
+  EXPECT_EQ(bigint("-9").set_bit(1).to_string(), "-9");
+  EXPECT_EQ(bigint("-9").flip_bit(3).to_string(), "-1");
+  EXPECT_THROW(bigint("1").clear_bit(-1), std::runtime_error);
+  EXPECT_THROW(bigint("1").flip_bit(-1), std::runtime_error);
+  EXPECT_TRUE(bigint("-1").test_bit(0));
+  EXPECT_TRUE(bigint("-1").test_bit(1000));
+}
+
+TEST(BigintBit, ArithmeticShiftPastEndAndOnesLost) {
+  EXPECT_EQ(bigint("5").shift_right(64).to_string(), "0");
+  EXPECT_EQ(bigint("-5").shift_right(64).to_string(), "-1");
+  EXPECT_EQ(bigint("-5").shift_right(96).to_string(), "-1");
+  EXPECT_EQ(bigint("4294967296").shift_right(32).to_string(), "1");
+  EXPECT_EQ(bigint("-4294967296").shift_right(32).to_string(), "-1");
+  EXPECT_EQ(bigint("-4294967297").shift_right(32).to_string(), "-2");
+  EXPECT_EQ(bigint("3").shift_left(0).to_string(), "3");
+  EXPECT_EQ(bigint("-3").shift_right(0).to_string(), "-3");
+  EXPECT_EQ(bigint::ONE.shift_left(31).negate().shift_right(1).to_string(), "-1073741824");
+}
+
 }  // namespace

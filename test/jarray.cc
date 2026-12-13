@@ -178,4 +178,59 @@ TEST(JArray, JarrayCopy) {
                 (std::numeric_limits<std::int32_t>::max)()), std::out_of_range);
 }
 
+TEST(JArray, SelfAssignCopyOfAndFillRange) {
+  jarray<std::int32_t> values{1, 2, 3, 4};
+  values = values;
+  EXPECT_TRUE(equals(values, {1, 2, 3, 4}));
+  jarray<std::int32_t> moved{5, 6};
+  moved = std::move(moved);
+  EXPECT_TRUE(moved.length() >= 0);
+
+  const jarray<std::int32_t> source{9, 8, 7, 6, 5};
+  EXPECT_TRUE(equals(source.copy_of(3), {9, 8, 7}));
+  EXPECT_TRUE(equals(source.copy_of(7), {9, 8, 7, 6, 5, 0, 0}));
+  EXPECT_TRUE(equals(source.copy_of_range(1, 4), {8, 7, 6}));
+  EXPECT_TRUE(equals(source.copy_of_range(4, 4), {}));
+  EXPECT_TRUE(equals(source.copy_of_range(3, 8), {6, 5, 0, 0, 0}));
+
+  jarray<std::int32_t> filled{0, 0, 0, 0, 0};
+  filled.fill(1, 4, 7);
+  EXPECT_TRUE(equals(filled, {0, 7, 7, 7, 0}));
+  filled.fill(2, 2, 9);
+  EXPECT_TRUE(equals(filled, {0, 7, 7, 7, 0}));
+  EXPECT_EQ(filled[0], 0);
+  EXPECT_EQ(filled[4], 0);
+  const jarray<std::int32_t>& view = filled;
+  EXPECT_EQ(view[1], 7);
+}
+
+TEST(JArray, EmptyConstEndAndWordSelfAssign) {
+  const jarray<std::int32_t> empty;
+  EXPECT_TRUE(empty.end() == nullptr);
+  EXPECT_TRUE(empty.begin() == nullptr);
+  jarray<std::int32_t> blank;
+  EXPECT_EQ(blank.copy_of(3).length(), 3);
+  EXPECT_TRUE(blank.copy_of(0).empty());
+  EXPECT_TRUE(blank.copy_of_range(0, 0).empty());
+  EXPECT_EQ(blank.copy_of_range(0, 2).length(), 2);
+  jarray<std::int32_t> copied(blank);
+  EXPECT_TRUE(copied.empty());
+  const std::initializer_list<std::int32_t> none{};
+  jarray<std::int32_t> from_empty(none);
+  EXPECT_TRUE(from_empty.empty());
+  from_empty.fill(1);
+
+  jarray<std::uint32_t> words{1u, 2u, 3u};
+  words = words;
+  EXPECT_EQ(words[0], 1u);
+  words = std::move(words);
+  EXPECT_EQ(words.length(), 3);
+  const jarray<std::uint32_t> words_empty;
+  EXPECT_TRUE(words_empty.end() == nullptr);
+  jarray<std::uint32_t> words_blank;
+  EXPECT_EQ(words_blank.copy_of(2).length(), 2);
+  EXPECT_TRUE(words_blank.copy_of_range(0, 0).empty());
+  words_blank.fill(4u);
+}
+
 }  // namespace

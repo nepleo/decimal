@@ -44,8 +44,40 @@ TEST(BigintConversion, FloatingConversions) {
   EXPECT_EQ(bigint("16777217").to_float(), 16777216.0f);
   EXPECT_TRUE(std::isinf(bigint::ONE.shift_left(2000).to_double()));
   EXPECT_TRUE(std::isinf(bigint::ONE.shift_left(200).to_float()));
+  EXPECT_TRUE(std::isinf(bigint::ONE.negate().shift_left(200).to_float()));
+  EXPECT_TRUE(std::isinf(bigint::ONE.negate().shift_left(2000).to_double()));
   EXPECT_EQ(bigint("42").double_value(), 42.0);
   EXPECT_EQ(bigint("42").float_value(), 42.0f);
+  EXPECT_EQ(bigint::ZERO.to_float(), 0.0f);
+  EXPECT_EQ(bigint::ZERO.to_double(), 0.0);
+
+  // Exercise IEEE rounding paths for many exponents in the finite float/double ranges.
+  for (int exp : {63, 64, 70, 80, 88, 96, 110, 126, 127, 200, 500, 1022, 1023, 1100}) {
+    const bigint pos = bigint::ONE.shift_left(exp).add(bigint("3"));
+    const bigint neg = pos.negate();
+    const float pf = pos.to_float();
+    const float nf = neg.to_float();
+    const double pd = pos.to_double();
+    const double nd = neg.to_double();
+    EXPECT_EQ(std::signbit(nf), true);
+    EXPECT_EQ(std::signbit(nd), true);
+    if (exp <= 127) {
+      EXPECT_TRUE(std::isfinite(pf));
+    } else {
+      EXPECT_TRUE(std::isinf(pf));
+    }
+    if (exp <= 1023) {
+      EXPECT_TRUE(std::isfinite(pd));
+    } else {
+      EXPECT_TRUE(std::isinf(pd));
+    }
+  }
+  // Force both n_bits==0 and high_bits==0 branches with odd top limbs.
+  for (int exp : {88, 120, 152, 184, 536, 568, 600}) {
+    const bigint v = bigint::ONE.shift_left(exp).add(bigint::ONE.shift_left(exp - 40)).add(7);
+    EXPECT_GT(v.to_double(), 0.0);
+    if (exp <= 127) EXPECT_GT(v.to_float(), 0.0f);
+  }
 }
 
 TEST(BigintConversion, RadixPowersAndHash) {
@@ -54,6 +86,12 @@ TEST(BigintConversion, RadixPowersAndHash) {
   EXPECT_EQ(bigint::long_radix_value(10).to_string(), "1000000000000000000");
   EXPECT_EQ(bigint("4294967298").hash_code(), 33);
   EXPECT_EQ(bigint("-4294967298").hash_code(), -33);
+  EXPECT_TRUE(std::isinf(bigint::ONE.shift_left(200).negate().to_float()));
+  EXPECT_TRUE(std::signbit(bigint::ONE.shift_left(200).negate().to_float()));
+  EXPECT_TRUE(std::isinf(bigint::ONE.shift_left(2000).negate().to_double()));
+  EXPECT_TRUE(std::signbit(bigint::ONE.shift_left(2000).negate().to_double()));
+  EXPECT_EQ(bigint(INT64_MIN).to_double(), static_cast<double>(INT64_MIN));
+  EXPECT_EQ(bigint(INT64_MIN).to_float(), static_cast<float>(INT64_MIN));
 }
 
 }  // namespace

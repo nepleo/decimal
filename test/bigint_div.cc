@@ -49,4 +49,89 @@ TEST(BigintDivision, KnuthAndBurnikelZiegler) {
   check_division(large_dividend, large_divisor);
 }
 
+TEST(BigintDivision, QuotientDigitCorrection) {
+  const bigint saturated = bigint::ONE.shift_left(64).subtract(bigint::ONE.shift_left(31)).shift_left(32);
+  const bigint power = bigint::ONE.shift_left(63);
+  check_division(saturated, power);
+
+  const bigint wide = bigint("4294967295").shift_left(64);
+  const bigint long_divisor = bigint::ONE.shift_left(63).add(bigint("4294967295"));
+  check_division(wide, long_divisor);
+
+  mutable_bigint dividend(wide);
+  mutable_bigint quotient;
+  const std::uint64_t divisor = (UINT64_C(1) << 63) + UINT64_C(0xffffffff);
+  const std::uint64_t remainder = dividend.divide(divisor, quotient);
+  const auto expected = wide.divide_and_remainder(long_divisor);
+  EXPECT_EQ(quotient.to_bigint().compare_to(expected.first), 0);
+  const jarray<std::uint32_t> remainder_words{static_cast<std::uint32_t>(remainder >> 32),
+                                              static_cast<std::uint32_t>(remainder)};
+  EXPECT_EQ(bigint(1, remainder_words).compare_to(expected.second), 0);
+
+  mutable_bigint pow_a(1);
+  pow_a.left_shift(32 * 8);
+  mutable_bigint pow_b(1);
+  pow_b.left_shift(32 * 4);
+  mutable_bigint pow_q;
+  EXPECT_TRUE(pow_a.divide_knuth(pow_b, pow_q).is_zero());
+  EXPECT_EQ(pow_q.to_bigint().compare_to(bigint::ONE.shift_left(128)), 0);
+}
+
+TEST(BigintDivision, QhatSaturationAndDoubleCorrection) {
+  // nh == dh after normalization => qhat = ~0U in Knuth / long magnitude.
+  const bigint d = bigint::ONE.shift_left(63).add(bigint::ONE);  // 0x80000000_00000001
+  const bigint n = bigint::ONE.shift_left(95).add(bigint::ONE.shift_left(64).subtract(bigint::ONE));
+  check_division(n, d);
+
+  mutable_bigint mq;
+  const std::uint64_t rem = mutable_bigint(n).divide(d.to_long(), mq);
+  const auto expected = n.divide_and_remainder(d);
+  EXPECT_EQ(mq.to_bigint().compare_to(expected.first), 0);
+  EXPECT_EQ(rem, expected.second.to_long());
+
+  // Trigger estimate-product overcorrection (--qhat, possibly twice) via awkward limbs.
+  const bigint awkward_d = bigint("8589934589");            // ~ 0x1_ffffffff-ish 2-limb friendly
+  const bigint awkward_n = awkward_d.multiply(bigint("4294967295")).add(bigint("4294967294"));
+  check_division(awkward_n, awkward_d);
+  check_division(awkward_n.shift_left(32).add(bigint("7")), awkward_d.shift_left(32).add(bigint("3")));
+
+  // Force mulsub borrow + divadd restore (qhat too large).
+  const bigint restore_d = bigint::ONE.shift_left(32).add(bigint("2147483647"));
+  const bigint restore_n = restore_d.multiply(bigint("4294967294")).add(restore_d.subtract(bigint::ONE));
+  check_division(restore_n, restore_d);
+  EXPECT_EQ(restore_n.divide_knuth(restore_d).multiply(restore_d).add(restore_n.remainder_knuth(restore_d)).compare_to(restore_n),
+            0);
+}
+
+TEST(BigintDivision, BurnikelAddBackAndShortQuotientBuffer) {
+  // a12 >= b1 saturates quotient to ones(n) and may need while(r < d) add-back.
+  const bigint b2 = bigint::ONE.shift_left(32).add(bigint("5"));
+  const bigint b1 = bigint::ONE.shift_left(32).add(bigint("7"));
+  const bigint b = b1.shift_left(32).add(b2);
+  const bigint a12 = b1;  // equal high half => saturated q
+  const bigint a = a12.shift_left(32).add(bigint("3")).shift_left(32).add(bigint("9"));
+  mutable_bigint q3;
+  mutable_bigint r3 = a.to_mutable().divide3n2n(b.to_mutable(), q3);
+  EXPECT_EQ(q3.to_bigint().multiply(b).add(r3.to_bigint()).compare_to(a), 0);
+
+  // Another saturated 3n/2n with low half that forces add-back iterations.
+  mutable_bigint numer;
+  numer.ones(8);
+  mutable_bigint denom;
+  denom.ones(4);
+  denom.set_int(3, 1);  // make b2 small relative to saturated path
+  mutable_bigint qs;
+  mutable_bigint rs = numer.divide3n2n(denom, qs);
+  EXPECT_EQ(qs.to_bigint().multiply(denom.to_bigint()).add(rs.to_bigint()).compare_to(numer.to_bigint()), 0);
+
+  // Empty quotient buffer on equal divide_knuth / one-word paths.
+  mutable_bigint empty;
+  empty.value_ = jarray<std::uint32_t>();
+  mutable_bigint same(42);
+  same.divide_knuth(same, empty);
+  EXPECT_EQ(empty.to_long(), 1u);
+  empty.value_ = jarray<std::uint32_t>();
+  EXPECT_EQ(mutable_bigint(7).divide(UINT64_C(3), empty), 1u);
+}
+
 }  // namespace

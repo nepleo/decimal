@@ -93,4 +93,47 @@ TEST(DecimalRoundingScale, PowersAndRootRounding) {
     }
   }
   EXPECT_THROW(decimal::TWO.sqrt(math_context(4, round_mode::UNNECESSARY)), std::runtime_error);
+  for (const auto* input : {"0.02", "0.1", "0.5", "0.99", "0.999", "1.01", "2", "3", "8", "10"}) {
+    const decimal value(input);
+    for (int digits : {1, 2}) {
+      for (const round_mode mode : {round_mode::HALF_UP, round_mode::HALF_DOWN, round_mode::DOWN, round_mode::UP,
+                                    round_mode::FLOOR, round_mode::CEILING}) {
+        const decimal root = value.sqrt(math_context(digits, mode));
+        EXPECT_GE(root.signum(), 0) << input;
+      }
+    }
+  }
+  EXPECT_EQ(decimal::value_of(123, 25).set_scale(0, round_mode::DOWN).to_plain_string(), "0");
+  const decimal widened = decimal("123456789012345678901234567890");
+  EXPECT_GT(widened.precision(), 0);
+  EXPECT_EQ(widened.set_scale(5).scale(), 5);
+  EXPECT_EQ(decimal(INT64_MAX).precision(), 19);
+  EXPECT_GT(decimal(INT64_MAX).set_scale(3).precision(), 0);
+  EXPECT_EQ(decimal("100").move_point_right(5).to_plain_string(), "10000000");
+  EXPECT_EQ(decimal("1E-3").move_point_left(2).scale(), 5);
+}
+
+TEST(DecimalRoundingScale, EngineeringStringsAndContextMultiply) {
+  EXPECT_EQ(decimal("1E-7").to_engineering_string(), "100E-9");
+  EXPECT_EQ(decimal("1E-8").to_engineering_string(), "10E-9");
+  EXPECT_EQ(decimal("1E-9").to_engineering_string(), "1E-9");
+  EXPECT_EQ(decimal("-1.23E+5").to_engineering_string(), "-123E+3");
+  EXPECT_EQ(decimal("0E+5").to_engineering_string(), "0.0E+6");
+
+  const decimal huge("123456789012345678901234567890");
+  const decimal small("1.25");
+  EXPECT_EQ(huge.multiply(small, math_context(6, round_mode::HALF_UP)).to_string(), "1.54321E+29");
+  EXPECT_EQ(small.multiply(huge, math_context(6, round_mode::DOWN)).to_string(), "1.54320E+29");
+  EXPECT_EQ(decimal("0.00").multiply(huge, math_context(3)).to_plain_string().find('0') != std::string::npos,
+            true);
+  EXPECT_EQ(decimal("2").sqrt(math_context(5, round_mode::UP)).to_string(), "1.4143");
+  EXPECT_EQ(decimal("2").sqrt(math_context(5, round_mode::DOWN)).to_string(), "1.4142");
+  EXPECT_EQ(decimal("2").sqrt(math_context(5, round_mode::HALF_UP)).to_string(), "1.4142");
+  EXPECT_EQ(decimal("2").sqrt(math_context(5, round_mode::HALF_DOWN)).to_string(), "1.4142");
+  EXPECT_EQ(decimal("100").sqrt(math_context(1, round_mode::DOWN)).to_string(), "1E+1");
+  EXPECT_EQ(decimal("100").sqrt(math_context(1, round_mode::UP)).to_string(), "1E+1");
+
+  EXPECT_EQ(decimal("12345678901234567890").to_long(),
+            static_cast<std::int64_t>(bigint("12345678901234567890").long_value()));
+  EXPECT_THROW(decimal("12345678901234567890.1").to_long_exact(), std::runtime_error);
 }

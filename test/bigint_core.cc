@@ -69,4 +69,88 @@ TEST(BigintInternal, AlgorithmHelpers) {
   EXPECT_EQ(bigint("12345678901234567890").mod_small_prime_product(), UINT64_C(115958090967720));
 }
 
+TEST(BigintInternal, MontgomeryThresholdAndSquareChecks) {
+  constexpr std::int32_t len = 514;
+  jarray<std::uint32_t> wide_left(len);
+  jarray<std::uint32_t> wide_right(len);
+  jarray<std::uint32_t> wide_modulus(len);
+  wide_left[len - 1] = 3;
+  wide_right[len - 1] = 5;
+  wide_modulus[0] = 1;
+  wide_modulus[len - 1] = 1;
+  const std::uint64_t wide_n0 =
+      (wide_modulus[len - 1] & 0xffffffffULL) | (static_cast<std::uint64_t>(wide_modulus[len - 2]) << 32);
+  const std::uint64_t wide_inv = std::uint64_t(0) - mutable_bigint::inverse_mod64(wide_n0);
+  EXPECT_GT(bigint::montgomery_multiply(wide_left, wide_right, wide_modulus, len, wide_inv, nullptr).length(), 0);
+  EXPECT_GT(bigint::montgomery_square(wide_left, wide_modulus, len, wide_inv, nullptr).length(), 0);
+
+  const jarray<std::uint32_t> odd_len{1, 2, 3};
+  EXPECT_THROW(bigint::montgomery_multiply(odd_len, odd_len, odd_len, 3, wide_inv, nullptr), std::invalid_argument);
+
+  const jarray<std::uint32_t> words{1, 2, 3, 4};
+  const jarray<std::uint32_t> square_buf(4);
+  EXPECT_THROW(bigint::impl_square_to_len_checks(words, 0, square_buf, 1), std::invalid_argument);
+  EXPECT_THROW(bigint::impl_square_to_len_checks(words, 5, square_buf, 1), std::invalid_argument);
+  EXPECT_THROW(bigint::impl_square_to_len_checks(words, 3, square_buf, 4), std::invalid_argument);
+  EXPECT_THROW(bigint::impl_square_to_len_checks(words, 1, square_buf, 0), std::invalid_argument);
+  EXPECT_THROW(bigint::impl_square_to_len_checks(words, 1, square_buf, 8), std::invalid_argument);
+  EXPECT_EQ(bigint::bit_length(jarray<std::uint32_t>{}, 0), 0);
+  EXPECT_TRUE(bigint::from_mutable(mutable_bigint(), 1).is_zero());
+
+  jarray<std::uint32_t> same_a{1u, 2u, 3u, 4u};
+  EXPECT_EQ(bigint::int_array_cmp_to_len(same_a, same_a, 4), 0);
+  jarray<std::uint32_t> buffer(4);
+  const jarray<std::uint32_t> small_left{0, 3};
+  const jarray<std::uint32_t> small_right{0, 5};
+  const jarray<std::uint32_t> small_modulus{0, 7};
+  const std::uint64_t small_inv = std::uint64_t(0) - mutable_bigint::inverse_mod64(small_modulus[1]);
+  EXPECT_GT(bigint::montgomery_multiply(small_left, small_right, small_modulus, 2, small_inv, &buffer).length(), 0);
+  jarray<std::uint32_t> short_buf(1);
+  EXPECT_THROW(bigint::montgomery_multiply(small_left, small_right, small_modulus, 2, small_inv, &short_buf),
+               std::invalid_argument);
+  EXPECT_THROW(bigint::mul_add(buffer, small_left, -1, 1, 1), std::invalid_argument);
+  EXPECT_THROW(bigint::mul_add(buffer, small_left, 0, 8, 1), std::invalid_argument);
+
+  jarray<std::uint32_t> wide_in{1u, 2u, 3u, 4u};
+  jarray<std::uint32_t> narrow_out(2);
+  EXPECT_THROW(bigint::mul_add(narrow_out, wide_in, 5, 1, 1), std::invalid_argument);
+  EXPECT_THROW(bigint::mul_add(narrow_out, wide_in, 0, 3, 1), std::invalid_argument);
+  jarray<std::uint32_t> saturated{0xffffffffu, 0xffffffffu};
+  EXPECT_EQ(bigint::add_one(saturated, 0, 1, 1), 1u);
+  jarray<std::uint32_t> one_word{0xffffffffu};
+  EXPECT_EQ(bigint::add_one(one_word, 0, 0, 1), 1u);
+  EXPECT_THROW(bigint::montgomery_multiply(jarray<std::uint32_t>{}, jarray<std::uint32_t>{}, jarray<std::uint32_t>{}, 0,
+                                           1, nullptr),
+               std::invalid_argument);
+  EXPECT_THROW(bigint::value_of(jarray<std::uint32_t>{}), std::invalid_argument);
+  const jarray<std::uint32_t> empty_words;
+  EXPECT_THROW(bigint::value_of(empty_words), std::invalid_argument);
+  EXPECT_THROW(bigint::from_twos_complement(empty_words), std::invalid_argument);
+
+  // Keep operands strictly below the odd modulus; oversized limbs can hang mont_reduce.
+  const jarray<std::uint32_t> left{0u, 3u};
+  const jarray<std::uint32_t> right{0u, 5u};
+  const jarray<std::uint32_t> mid_mod{1u, 0xffffffffu};   // odd, no leading zero
+  const jarray<std::uint32_t> high_mod{2u, 0xfffffffu};  // even high limb, odd low
+  const auto mont = [](const jarray<std::uint32_t>& mod) {
+    const std::uint64_t n0 = (mod[mod.length() - 1] & 0xffffffffULL) |
+                             (static_cast<std::uint64_t>(mod[mod.length() - 2]) << 32);
+    return std::uint64_t(0) - mutable_bigint::inverse_mod64(n0);
+  };
+  jarray<std::uint32_t> into(4);
+  const jarray<std::uint32_t> mid_left{0u, 3u};
+  const jarray<std::uint32_t> mid_right{0u, 5u};
+  EXPECT_GT(bigint::montgomery_multiply(mid_left, mid_right, mid_mod, 2, mont(mid_mod), &into).length(), 0);
+  EXPECT_GT(bigint::montgomery_square(mid_left, high_mod, 2, mont(high_mod), nullptr).length(), 0);
+  bigint::montgomery_multiply_into(mid_left, mid_right, mid_mod, 2, mont(mid_mod), into);
+  bigint::montgomery_square_into(mid_left, high_mod, 2, mont(high_mod), into);
+  EXPECT_EQ(into.length(), 4);
+
+  // Multi-limb odd_mod_pow hits Montgomery sliding-window / into paths.
+  const bigint odd_mod = bigint::ONE.shift_left(96).add(bigint("17"));
+  EXPECT_EQ(bigint("3").mod_pow(bigint("100"), odd_mod).compare_to(bigint("3").pow(100).mod(odd_mod)), 0);
+  const bigint wider_mod = bigint::ONE.shift_left(64).add(bigint("19"));
+  EXPECT_EQ(bigint("5").odd_mod_pow(bigint("257"), wider_mod).compare_to(bigint("5").pow(257).mod(wider_mod)), 0);
+}
+
 }  // namespace

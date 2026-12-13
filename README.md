@@ -1,7 +1,6 @@
 # decimal
 
 [![CI](https://github.com/nepleo/decimal/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/nepleo/decimal/actions/workflows/ci.yml?query=branch%3Amain)
-[![Last commit](https://img.shields.io/github/last-commit/nepleo/decimal/main)](https://github.com/nepleo/decimal/commits/main/)
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-245c97)](CMakeLists.txt)
 [![Header only](https://img.shields.io/badge/header--only-decimal.h-087e73)](include/decimal/decimal.h)
 [![MIT](https://img.shields.io/badge/license-MIT-d5a028)](LICENSE)
@@ -73,3 +72,51 @@ The unscaled integer determines storage. For example, `1.000000000000000000` fit
 The benchmark checks the storage of decimal operands and results before timing. `INT64_MIN` is reserved as the `INFLATED` sentinel.  
 计时前会检查十进制操作数和结果的实际存储方式。`INT64_MIN` 是 `INFLATED` 标记，该值也走大整数路径。
 
+### Cross-library (ns/op, lower is better) / 三方对比
+
+Machine / 机器: Apple M1 Pro, macOS 13.7.8 · Unit / 单位: **ns/op** (mean; lower is better / 越低越好)  
+Libraries / 库: this repo `decimal` · Boost.Decimal 1.93.0 · Java `BigDecimal` (JMH)
+
+| Op | decimal | Boost.Decimal | Java BigDecimal |
+| --- | ---: | ---: | ---: |
+| `Compact/Abs` | 2.41 | 0.57 | 1.91 |
+| `Compact/Add` | 4.87 | 4.79 | 4.26 |
+| `Compact/Cube` | 101.31 | 15.95 | 15.65 |
+| `Compact/Divide` | 37.81 | 16.12 | 35.14 |
+| `Compact/DivideBy7` | 29.60 | 16.05 | 29.71 |
+| `Compact/Floor` | 15.94 | 1.73 | 4.18 |
+| `Compact/Format` | 24.96 | 20.62 | 18.51 |
+| `Compact/Less` | 3.44 | 2.93 | 2.47 |
+| `Compact/Multiply` | 3.82 | 4.22 | 3.23 |
+| `Compact/Negate` | 2.02 | 0.36 | 2.75 |
+| `Compact/Parse` | 9.25 | 19.32 | 14.68 |
+| `Compact/Remainder` | 91.96 | 4.90 | 55.37 |
+| `Compact/Round` | 6.39 | 24.19 | 4.09 |
+| `Compact/ScaleBy100` | 2.10 | 1.23 | 2.82 |
+| `Compact/Sqrt` | 4538.43 | 17.50 | 1218.65 |
+| `Compact/Subtract` | 5.96 | 4.95 | 4.39 |
+| `Compact/ToLong` | 46.90 | 6.01 | 6.94 |
+| `Demote/Round` | 335.67 | 205.86 | 80.25 |
+| `Inflated/Abs` | 30.62 | 1.05 | 3.38 |
+| `Inflated/Add` | 112.62 | 6.91 | 23.87 |
+| `Inflated/Cube` | 459.63 | 78.13 | 65.63 |
+| `Inflated/Divide` | 22242.84 | 82.14 | 4335.80 |
+| `Inflated/Floor` | 162.37 | 8.37 | 44.12 |
+| `Inflated/Format` | 374.43 | 131.12 | 332.46 |
+| `Inflated/Less` | 3.18 | 4.92 | 2.60 |
+| `Inflated/Multiply` | 94.45 | 25.38 | 22.78 |
+| `Inflated/Negate` | 29.49 | 0.57 | 5.31 |
+| `Inflated/Parse` | 266.42 | 97.48 | 161.52 |
+| `Inflated/Remainder` | 23760.83 | 25.63 | 5002.99 |
+| `Inflated/Round` | 166.51 | 134.30 | 47.62 |
+| `Inflated/ScaleBy100` | 24.48 | 1.08 | 3.06 |
+| `Inflated/Sqrt` | 6952.45 | 37.12 | 2729.56 |
+| `Inflated/Subtract` | 160.89 | 6.88 | 23.35 |
+| `Mixed/Add` | 37.54 | 10.82 | 13.93 |
+| `Mixed/Divide` | 1931.72 | 101.90 | 269.37 |
+| `Mixed/Multiply` | 79.40 | 32.24 | 15.24 |
+| `Mixed/Subtract` | 38.78 | 11.25 | 13.19 |
+| `Promote/Add` | 76.85 | 12.86 | 9.17 |
+| `Promote/Multiply` | 90.28 | 11.88 | 10.67 |
+
+ns/op (lower is better). Compact ≈ int64 coefficient; Inflated ≈ heap bigint / decimal128.

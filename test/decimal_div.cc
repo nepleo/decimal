@@ -113,3 +113,81 @@ TEST(DecimalDivision, ExactQuotientAndRemainderAcrossScales) {
     }
   }
 }
+
+TEST(DecimalDivision, ScaledAndContextPaths) {
+  const math_context half_up(6, round_mode::HALF_UP);
+  const math_context down18(18, round_mode::DOWN);
+  EXPECT_LT(decimal::divide(INT64_C(25), 2, INT64_C(-25), 2, INT64_C(1), half_up).signum(), 0);
+  EXPECT_GT(decimal::divide(INT64_C(50), 2, INT64_C(25), 2, INT64_C(0), math_context(6, round_mode::DOWN)).signum(), -1);
+  EXPECT_LE(decimal::divide(INT64_C(99999999999999999), 17, INT64_C(999999999999999999), 17, INT64_C(0),
+                            math_context(17, round_mode::HALF_EVEN))
+                .precision(),
+            17);
+  EXPECT_LE(decimal::divide(INT64_C(100000), 5, INT64_C(10), 1, INT64_C(0), half_up).precision(), 6);
+  EXPECT_LE(decimal::divide(INT64_C(9), 1, INT64_C(1), 1, INT64_C(0), down18).precision(), 18);
+  EXPECT_GT(decimal::divide(INT64_MAX, 1, INT64_C(1), 1, INT64_C(0), math_context(18, round_mode::HALF_UP)).precision(),
+            0);
+  EXPECT_GE(decimal::divide(INT64_C(1), 30, INT64_C(3), 2, INT64_C(0), math_context(4, round_mode::HALF_UP)).signum(),
+            0);
+  EXPECT_GT(decimal::divide(INT64_C(1), 10, INT64_C(3), 2, INT64_C(0), math_context(4, round_mode::DOWN)).signum(), -1);
+  EXPECT_GE(decimal::divide(INT64_C(1), 2, INT64_C(1), 20, INT64_C(0), math_context(5, round_mode::HALF_EVEN)).signum(),
+            0);
+
+  const bigint xs("123456789012345678901234567890");
+  EXPECT_GT(decimal::divide(xs, 10, INT64_C(7), 2, INT64_C(1), math_context(8, round_mode::DOWN)).signum(), -1);
+  EXPECT_GT(decimal::divide(xs, 10, INT64_C(4), 2, INT64_C(0), math_context(8, round_mode::DOWN)).signum(), -1);
+  EXPECT_GT(decimal::divide(xs, 12, INT64_C(6), 2, INT64_C(0), math_context(4, round_mode::HALF_UP)).signum(), -1);
+  EXPECT_GT(decimal::divide(xs, 16, INT64_MAX, 1, INT64_C(0), math_context(2, round_mode::DOWN)).signum(), -1);
+  EXPECT_GT(decimal::divide(INT64_C(7), 20, xs, 5, INT64_C(0), math_context(6, round_mode::HALF_UP)).signum(), -1);
+  EXPECT_GT(decimal::divide(INT64_C(5), 4, xs, 8, INT64_C(0), math_context(10, round_mode::HALF_EVEN)).signum(), -1);
+  EXPECT_GT(decimal::divide(INT64_C(5), 24, xs, 2, INT64_C(0), math_context(3, round_mode::DOWN)).signum(), -1);
+  EXPECT_GT(decimal::divide(xs, 8, xs.multiply(3), 4, INT64_C(0), math_context(10, round_mode::HALF_EVEN)).signum(), -1);
+  EXPECT_GT(decimal::divide(xs, 20, xs, 2, INT64_C(0), math_context(4, round_mode::DOWN)).signum(), -1);
+  EXPECT_GT(decimal::divide(xs, 6, xs, 10, INT64_C(0), math_context(12, round_mode::HALF_UP)).signum(), -1);
+
+  EXPECT_EQ(decimal::divide(INT64_C(125), 2, INT64_C(5), 1, 1, round_mode::HALF_UP).to_plain_string(), "2.5");
+  EXPECT_EQ(decimal::divide(INT64_C(125), 1, INT64_C(5), 0, 3, round_mode::DOWN).to_plain_string(), "2.500");
+  EXPECT_GT(decimal::divide(INT64_MAX, 0, INT64_C(3), 0, 3, round_mode::HALF_EVEN).precision(), 0);
+  EXPECT_EQ(decimal::divide(INT64_C(125000), 5, INT64_C(5), 0, 1, round_mode::DOWN).to_plain_string(), "0.2");
+  EXPECT_GT(decimal::divide(INT64_C(125), 10, INT64_MAX, 0, 0, round_mode::DOWN).signum(), -1);
+  EXPECT_GT(decimal::divide(xs, 5, INT64_C(4), 2, 10, round_mode::HALF_UP).signum(), -1);
+  EXPECT_GT(decimal::divide(xs, 20, INT64_C(4), 1, 2, round_mode::DOWN).signum(), -1);
+  EXPECT_GT(decimal::divide(xs, 20, INT64_MAX, 0, 0, round_mode::HALF_UP).signum(), -1);
+  EXPECT_GT(decimal::divide(INT64_C(9), 2, xs, 4, 8, round_mode::DOWN).signum(), -1);
+  EXPECT_GT(decimal::divide(INT64_C(9), 30, xs, 1, 0, round_mode::HALF_EVEN).signum(), -1);
+  EXPECT_EQ(decimal::divide(xs, 3, xs, 1, 6, round_mode::HALF_UP).to_plain_string(), "0.010000");
+  EXPECT_GT(decimal::divide(xs, 20, xs, 1, 2, round_mode::DOWN).signum(), -1);
+
+  EXPECT_EQ(decimal("0.000").divide(decimal("2")).to_plain_string(), "0.000");
+  EXPECT_EQ(decimal("1.000").divide(decimal("2")).to_plain_string(), "0.500");
+  EXPECT_EQ(decimal("1.234").divide(decimal("2"), 3, round_mode::HALF_EVEN).to_plain_string(), "0.617");
+  EXPECT_EQ(decimal("1").divide(decimal("4"), 3, round_mode::HALF_UP).to_plain_string(), "0.250");
+  EXPECT_GT(decimal(INT64_MAX).divide(decimal(3), 2, round_mode::HALF_UP).precision(), 0);
+  EXPECT_EQ(decimal("5.000").divide(decimal("2"), 1, round_mode::HALF_UP).to_plain_string(), "2.5");
+  EXPECT_GT(decimal::value_of(1, 5).divide(decimal(INT64_MAX), 0, round_mode::DOWN).signum(), -1);
+  EXPECT_TRUE(decimal("0.25").divide_to_integral_value(decimal("3")).is_zero());
+  const decimal big("123456789012345678901234567890.00");
+  EXPECT_GT(big.divide(decimal("7.5"), math_context(8, round_mode::DOWN)).precision(), 0);
+  EXPECT_GT(decimal("7.5").divide(big, math_context(6, round_mode::HALF_UP)).signum(), -1);
+  EXPECT_GT(big.divide(decimal(INT64_MAX), math_context(5, round_mode::HALF_EVEN)).signum(), -1);
+  EXPECT_GT(decimal(INT64_MAX).divide(big, math_context(5, round_mode::DOWN)).signum(), -1);
+}
+
+TEST(DecimalDivision, ScaledAndInflatedContextPaths) {
+  const decimal a("123456789012345678901234567890.125");
+  const decimal b("0.000000000000000000025");
+  EXPECT_EQ(a.divide(b, math_context(8, round_mode::HALF_EVEN)).precision(), 8);
+  EXPECT_EQ(decimal("1").divide(decimal("3"), 20, round_mode::HALF_UP).scale(), 20);
+  EXPECT_EQ(decimal("1E+40").divide(decimal("3"), math_context(10, round_mode::DOWN)).to_string().size() > 0, true);
+  EXPECT_EQ(decimal("5").divide(decimal("2"), 0, round_mode::HALF_UP).to_string(), "3");
+  EXPECT_EQ(decimal("-5").divide(decimal("2"), 0, round_mode::HALF_UP).to_string(), "-3");
+  EXPECT_EQ(decimal("1.000").divide(decimal("1"), math_context::UNLIMITED).to_plain_string(), "1.000");
+  EXPECT_EQ(decimal("0E+10").divide(decimal("5"), math_context(5)).to_string(), "0E+10");
+
+  // Force compact vs inflated magnitude compare/divide combinations.
+  EXPECT_GT(decimal("1.0").compare_to(decimal("0.999999999999999999999")), 0);
+  EXPECT_LT(decimal("0.999999999999999999999").compare_to(decimal("1.0")), 0);
+  EXPECT_EQ(decimal("10000000000000000000").divide(decimal("2.5"), 2, round_mode::DOWN).to_plain_string(),
+            "4000000000000000000.00");
+  EXPECT_EQ(decimal("2.5").divide(decimal("10000000000000000000"), 25, round_mode::HALF_EVEN).scale(), 25);
+}

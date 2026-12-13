@@ -26,4 +26,10 @@ TEST(MathContext, CopyAndMove) {
   EXPECT_EQ(moved, math_context::UNLIMITED);
   EXPECT_EQ(source, math_context::DECIMAL64);
   EXPECT_EQ(source.hash_code(), copy.hash_code());
+  math_context self(4, round_mode::DOWN);
+  self = self;
+  EXPECT_EQ(self, math_context(4, round_mode::DOWN));
+  math_context& alias = self;
+  alias = std::move(self);
+  EXPECT_EQ(self, math_context(4, round_mode::DOWN));
 }

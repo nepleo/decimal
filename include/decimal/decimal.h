@@ -12,13 +12,10 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
-#include <cctype>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <initializer_list>
 #include <limits>
@@ -43,7 +40,7 @@ struct jarray;
 
 namespace decimal_detail {
 
-inline int count_trailing_zeros(std::uint32_t value) noexcept {
+inline int count_trailing_zeros(const std::uint32_t value) noexcept {
   if (value == 0) {
     return 32;
   }
@@ -161,7 +158,7 @@ struct math_context {
 
   // 使用指定 precision 和默认 HALF_UP 舍入模式构造上下文
   // precision 必须非负,0 表示不限精度
-  math_context(std::int32_t set_precision) : math_context(set_precision, default_rounding_mode) {
+  explicit math_context(const std::int32_t set_precision) : math_context(set_precision, default_rounding_mode) {
   }
 
   // 使用指定 precision 和 rounding_mode 构造上下文
@@ -255,7 +252,7 @@ struct jarray {
   // 拷贝构造 jarray
   jarray(const jarray& other) : data_(other.len_ > 0 ? new T[other.len_]() : nullptr), len_(other.len_) {
     if (len_ > 0) {
-      std::memcpy(data_, other.data_, std::size_t(len_) * sizeof(T));
+      std::memcpy(data_, other.data_, static_cast<std::size_t>(len_) * sizeof(T));
     }
   }
 
@@ -371,7 +368,7 @@ struct jarray {
     jarray result(new_len);
     const std::int32_t copy_len = std::min(len_, new_len);
     if (copy_len > 0) {
-      std::memcpy(result.data_, data_, std::size_t(copy_len) * sizeof(T));
+      std::memcpy(result.data_, data_, static_cast<std::size_t>(copy_len) * sizeof(T));
     }
     return result;
   }
@@ -386,7 +383,7 @@ struct jarray {
     const std::int32_t available = len_ - from;
     const std::int32_t copy_len = std::min(available, new_len);
     if (copy_len > 0) {
-      std::memcpy(result.data(), data_ + from, std::size_t(copy_len) * sizeof(T));
+      std::memcpy(result.data(), data_ + from, static_cast<std::size_t>(copy_len) * sizeof(T));
     }
     return result;
   }
@@ -472,11 +469,15 @@ struct mutable_bigint {
   }
 
   // 使用单个无符号 32 位 limb 作为 magnitude 构造对象
-  // 构造函数不执行 normalize(),val == 0 时有效区间仍包含一个零 limb
+  // val == 0 时直接建成规范零 (int_len_ == 0),与 Java MutableBigInteger(int) 不同,避免假零进入 GCD 等算法
   mutable_bigint(std::uint32_t val) {
     value_ = jarray<std::uint32_t>(1);
-    int_len_ = 1;
-    value_[0] = val;
+    if (val == 0) {
+      int_len_ = 0;
+    } else {
+      int_len_ = 1;
+      value_[0] = val;
+    }
   }
 
   // 复制大端 magnitude 数组并将完整数组作为有效区间
@@ -1505,9 +1506,12 @@ struct mutable_bigint {
 
   // 使用二进制 GCD 算法返回 gcd(this, v)
   // 计算在局部副本上进行,当前对象和 v 保持不变
+  // 入口先 normalize,消除假零 (int_len_>0 但全零 limb);任一为零时返回另一操作数的规范副本
   mutable_bigint binary_gcd(mutable_bigint& v) {
     mutable_bigint u(*this);
     mutable_bigint vv(v);
+    u.normalize();
+    vv.normalize();
     mutable_bigint r;
     if (u.is_zero()) {
       return vv;
@@ -1558,8 +1562,11 @@ struct mutable_bigint {
 
   // 返回 gcd(this, b),先用欧几里得除法缩小长度差较大的操作数
   // 两个操作数长度接近后切换到二进制 GCD,当前对象保持不变
+  // 入口 normalize,公开 bigint::gcd 仍先挡零;此处再收紧内部假零不变量
   mutable_bigint hybrid_gcd(mutable_bigint b) {
     mutable_bigint a(*this);
+    a.normalize();
+    b.normalize();
     mutable_bigint q(jarray<std::uint32_t>{});
 
     while (b.int_len_ != 0) {
@@ -5614,8 +5621,8 @@ struct bigint {
 
   // 将大端数组 a 的前 len 个 limb 左移 n bit 并返回结果
   // n 必须非负,结果会按整 limb 位移和最高位进位扩展
-  static jarray<std::uint32_t> left_shift(jarray<std::uint32_t> a, std::int32_t len, std::int32_t n) {
-    const std::int32_t n_ints = static_cast<std::int32_t>((static_cast<std::uint32_t>((n)) >> 5));
+  static jarray<std::uint32_t> left_shift(jarray<std::uint32_t> a, const std::int32_t len, const std::int32_t n) {
+    const auto n_ints = static_cast<std::int32_t>((static_cast<std::uint32_t>((n)) >> 5));
     const std::int32_t n_bits = n & 0x1f;
     const std::int32_t bits_in_high_word = mutable_bigint::bit_length_for_limb(a[0]);
 
@@ -5655,8 +5662,8 @@ struct bigint {
 
   // 将 in 的最低 len 个 limb 乘以单 limb k,并累加到 out 的指定低位区间
   // 原地更新 out 并返回最高进位
-  static std::uint32_t mul_add(jarray<std::uint32_t>& out, const jarray<std::uint32_t>& in, std::int32_t offset,
-                               std::int32_t len, std::uint32_t k) {
+  static std::uint32_t mul_add(jarray<std::uint32_t>& out, const jarray<std::uint32_t>& in, const std::int32_t offset,
+                               const std::int32_t len, const std::uint32_t k) {
     impl_mul_add_check(out, in, offset, len);
     return impl_mul_add(out, in, offset, len, k);
   }
@@ -6138,8 +6145,8 @@ struct bigint {
     std::int64_t difference = 0;
 
     while (little_index > 0) {
-      difference = std::int64_t(big[--big_index] & 0xffffffffULL) -
-                   std::int64_t(little[--little_index] & 0xffffffffULL) + (difference >> 32);
+      difference = static_cast<std::int64_t>(big[--big_index] & 0xffffffffULL) -
+                   static_cast<std::int64_t>(little[--little_index] & 0xffffffffULL) + (difference >> 32);
       result[big_index] = static_cast<std::uint32_t>((difference));
     }
 
@@ -6702,7 +6709,6 @@ struct decimal {
     }
     bool dot = false;
     std::int64_t exp_val = 0;
-    std::int32_t idx = 0;
     if (is_compact) {
       for (; len > 0; offset++, len--) {
         char c = in[offset];
@@ -6755,6 +6761,7 @@ struct decimal {
           drop = prec - mcp;
         }
     } else {
+      std::int32_t idx = 0;
       std::string coeff_str;
       coeff_str.reserve(static_cast<size_t>(len));
       for (; len > 0; offset++, len--) {
@@ -6844,7 +6851,7 @@ struct decimal {
 
   // 将以空字符结尾的完整 C 字符串解析为 decimal
   // 使用不限精度上下文,格式规则与字符子序列构造函数相同
-  decimal(const char* in) : decimal(in, 0, static_cast<std::int32_t>(std::strlen(in))) {
+  explicit decimal(const char* in) : decimal(in, 0, static_cast<std::int32_t>(std::strlen(in))) {
   }
 
   // 将以空字符结尾的完整 C 字符串解析为 decimal,并按 mc 舍入
@@ -6852,7 +6859,7 @@ struct decimal {
   }
 
   // 将完整 std::string 解析为 decimal,使用不限精度上下文
-  decimal(const std::string& val) : decimal(val.c_str(), 0, static_cast<std::int32_t>(val.size())) {
+  explicit decimal(const std::string& val) : decimal(val.c_str(), 0, static_cast<std::int32_t>(val.size())) {
   }
 
   // 将完整 std::string 解析为 decimal,并按 mc 舍入
@@ -6862,18 +6869,18 @@ struct decimal {
 
   // 将完整 std::string_view 解析为 decimal,使用不限精度上下文
   // 输入不需要以空字符结尾
-  decimal(std::string_view val) : decimal(val.data(), 0, static_cast<std::int32_t>(val.size())) {
+  explicit decimal(const std::string_view val) : decimal(val.data(), 0, static_cast<std::int32_t>(val.size())) {
   }
 
   // 将完整 std::string_view 解析为 decimal,并按 mc 舍入
   // 输入不需要以空字符结尾
-  decimal(std::string_view val, const math_context& mc)
+  decimal(const std::string_view val, const math_context& mc)
       : decimal(val.data(), 0, static_cast<std::int32_t>(val.size()), mc) {
   }
 
   // 构造与 double 二进制浮点值精确相等的 decimal
   // 结果通常不同于对最短可往返字符串调用 value_of(double),NaN 和 infinity 会抛出异常
-  decimal(double val) : decimal(val, math_context::UNLIMITED) {
+  explicit decimal(const double val) : decimal(val, math_context::UNLIMITED) {
   }
 
   // 构造与 double 二进制浮点值精确相等的 decimal,随后按 mc 舍入
@@ -6885,7 +6892,7 @@ struct decimal {
     std::uint64_t val_bits;
     std::memcpy(&val_bits, &val, sizeof(val_bits));
     std::int32_t sign = ((val_bits >> 63) == 0 ? 1 : -1);
-    std::int32_t exponent = static_cast<std::int32_t>(((val_bits >> 52) & 0x7ffULL));
+    auto exponent = static_cast<std::int32_t>(((val_bits >> 52) & 0x7ffULL));
     std::int64_t significand =
         (exponent == 0 ? (val_bits & ((1ULL << 52) - 1)) << 1 : (val_bits & ((1ULL << 52) - 1)) | (1ULL << 52));
     exponent -= 1075;
@@ -7094,7 +7101,7 @@ struct decimal {
       return 1;
     }
     // r = ((64 - 前导零位数(x) + 1) * 1233) >> 12
-    std::int32_t r = static_cast<std::int32_t>(
+    auto r = static_cast<std::int32_t>(
         (((64 - decimal_detail::count_leading_zeros(static_cast<std::uint64_t>(x)) + 1) * 1233) >> 12));
     const std::int64_t* tab = LONG_TEN_POWERS_TABLE;
     return (r >= 19 || x < tab[r]) ? r : r + 1;
@@ -7102,8 +7109,8 @@ struct decimal {
 
   // 将 64 位有符号整数 value 饱和转换为 std::int32_t
   // 小于下界时返回 INT32_MIN,大于上界时返回 INT32_MAX
-  static std::int32_t saturate_long(std::int64_t s) {
-    std::int32_t i = static_cast<std::int32_t>(s);
+  static std::int32_t saturate_long(const std::int64_t s) {
+    auto i = static_cast<std::int32_t>(s);
     return (s == static_cast<std::int64_t>(i)) ? i : (s < 0 ? INT32_MIN : INT32_MAX);
   }
 
@@ -7335,8 +7342,8 @@ struct decimal {
 
   // 将 scale 检查并转换为 std::int32_t
   // 当前值非零且 scale 越界时抛出异常,零值越界时饱和到最近边界
-  std::int32_t check_scale(std::int64_t val) const {
-    std::int32_t as_int = static_cast<std::int32_t>(val);
+  std::int32_t check_scale(const std::int64_t val) const {
+    auto as_int = static_cast<std::int32_t>(val);
     if (static_cast<std::int64_t>(as_int) != val) {
       as_int = val > INT32_MAX ? INT32_MAX : INT32_MIN;
       if (signum() != 0) {
@@ -7367,13 +7374,12 @@ struct decimal {
   // 有余数时按 rounding_mode 舍入,精确商可向 preferred_scale 剥离多余尾随零
   static decimal divide_and_round(std::int64_t ldividend, std::int64_t ldivisor, std::int32_t scale, round_mode rm,
                                   std::int32_t pref_sc) {
-    std::int32_t qsign;
     std::int64_t q = ldividend / ldivisor;
     if (rm == round_mode::DOWN && scale == pref_sc) {
       return value_of(q, scale);
     }
     std::int64_t r = ldividend % ldivisor;
-    qsign = ((ldividend < 0) == (ldivisor < 0)) ? 1 : -1;
+    std::int32_t qsign = ((ldividend < 0) == (ldivisor < 0)) ? 1 : -1;
     if (r != 0) {
       bool inc = need_increment(ldivisor, rm, qsign, q, r);
       return value_of((inc ? q + qsign : q), scale);

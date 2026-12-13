@@ -81,4 +81,87 @@ TEST(BigintConstructor, ConstTwosComplementWords) {
   EXPECT_THROW(bigint::from_twos_complement(empty), std::invalid_argument);
 }
 
+TEST(BigintConstructor, SignMagnitudeAndEmbeddedSignErrors) {
+  EXPECT_THROW(bigint(2, jarray<std::uint32_t>{1}), std::invalid_argument);
+  EXPECT_THROW(bigint(-2, jarray<std::uint32_t>{1}), std::invalid_argument);
+  EXPECT_THROW(bigint(0, jarray<std::uint32_t>{1}), std::invalid_argument);
+  EXPECT_EQ(bigint(1, jarray<std::uint32_t>{}).to_string(), "0");
+  EXPECT_EQ(bigint(0, jarray<std::uint32_t>{}).to_string(), "0");
+  EXPECT_EQ(bigint(1, jarray<std::uint32_t>{0, 0, 1}).to_string(), "1");
+  EXPECT_THROW(bigint("+1+2"), std::invalid_argument);
+  EXPECT_THROW(bigint("12-3"), std::invalid_argument);
+  EXPECT_THROW(bigint("-", 10), std::invalid_argument);
+  EXPECT_THROW(bigint("+", 16), std::invalid_argument);
+  std::mt19937_64 rnd(1);
+  EXPECT_THROW((bigint(1, 50, rnd)), std::runtime_error);
+  EXPECT_THROW(bigint::probable_prime(1, rnd), std::runtime_error);
+  EXPECT_THROW(bigint::random_bits(-1, rnd), std::invalid_argument);
+  EXPECT_THROW(bigint::random_magnitude(-1, rnd), std::invalid_argument);
+  EXPECT_EQ(bigint(0, rnd).to_string(), "0");
+}
+
+TEST(BigintConstructor, BytesMoveRadixAndWideStrings) {
+  const jarray<std::uint8_t> bytes{1, 2};
+  EXPECT_EQ(bigint(bytes, 2, 0).to_string(), "0");
+  EXPECT_EQ(bigint(bytes, 1, 0).to_string(), "0");
+  EXPECT_THROW(bigint(2, jarray<std::uint8_t>{1}, 0, 1), std::invalid_argument);
+  EXPECT_THROW(bigint(0, jarray<std::uint8_t>{1}, 0, 1), std::invalid_argument);
+  EXPECT_EQ(bigint(1, jarray<std::uint8_t>{0, 0}, 0, 2).to_string(), "0");
+  EXPECT_EQ(bigint(-1, jarray<std::uint8_t>{0, 1}, 0, 2).to_string(), "-1");
+  EXPECT_EQ(bigint(jarray<std::uint8_t>{0xff, 0xff, 0xff, 0xff}).to_string(), "-1");
+  EXPECT_EQ(bigint(jarray<std::uint8_t>{0x80, 0, 0, 0}).to_string(), "-2147483648");
+  EXPECT_EQ(bigint(jarray<std::uint8_t>{0, 0, 1}).to_string(), "1");
+  EXPECT_EQ(bigint(jarray<std::uint8_t>{0xff}).to_string(), "-1");
+  EXPECT_EQ(bigint(jarray<std::uint8_t>{0x80}).to_string(), "-128");
+
+  jarray<std::uint32_t> negative_word{0x80000000u};
+  EXPECT_EQ(bigint(std::move(negative_word)).to_string(), "-2147483648");
+  jarray<std::uint32_t> empty_words;
+  EXPECT_EQ(bigint(std::move(empty_words)).to_string(), "0");
+  jarray<std::uint32_t> zero_words{0, 0};
+  EXPECT_EQ(bigint(std::move(zero_words)).to_string(), "0");
+  EXPECT_EQ(bigint(jarray<std::uint32_t>{0xffffffffu, 0xffffffffu}).to_string(), "-1");
+  EXPECT_EQ(bigint(jarray<std::uint32_t>{0xffffffffu, 0u}).to_string(), "-4294967296");
+  const auto positive_mag = bigint::make_positive_bytes(jarray<std::uint8_t>{0xff, 0xfe}, 0, 2);
+  EXPECT_EQ(bigint(-1, positive_mag).to_string(), "-2");
+  EXPECT_GT(bigint::make_positive_limbs(jarray<std::uint32_t>{0xffffffffu, 0u}).length(), 0);
+
+  EXPECT_EQ(bigint("+0002", 10).to_string(), "2");
+  EXPECT_EQ(bigint("-000", 16).to_string(), "0");
+  EXPECT_EQ(bigint("FF", 16).to_string(), "255");
+  EXPECT_EQ(bigint("255").to_string(1), "255");
+  EXPECT_EQ(bigint("-255").to_string(99), "-255");
+
+  const bigint huge = bigint::ONE.shift_left(32 * 30).add(bigint("12345"));
+  EXPECT_EQ(bigint(huge.to_string()).compare_to(huge), 0);
+  EXPECT_EQ(bigint(huge.negate().to_string(16), 16).compare_to(huge.negate()), 0);
+}
+
+TEST(BigintConstructor, ZeroWordsAllZeroDigitsAndLongComplement) {
+  const jarray<std::uint32_t> empty_words;
+  EXPECT_EQ(bigint(empty_words).to_string(), "0");
+  EXPECT_EQ(bigint(std::int64_t{0}).to_string(), "0");
+  EXPECT_EQ(bigint("0000", 1, 4).to_string(), "0");
+  EXPECT_EQ(bigint("000123456789", -1, 12).to_string(), "-123456789");
+  EXPECT_EQ(bigint("123456789", 1, 9).to_string(), "123456789");
+  EXPECT_THROW(bigint::parse_int_decimal("12a", 0, 3), std::invalid_argument);
+  EXPECT_EQ(bigint(jarray<std::uint8_t>{0xff, 0x00, 0x00, 0x00, 0x01}).to_string(), "-4294967295");
+  EXPECT_EQ(bigint(jarray<std::uint8_t>{0x80, 0, 0, 0, 0}).to_string(), "-549755813888");
+  std::mt19937_64 random(9);
+  EXPECT_EQ(bigint::random_bits(0, random).length(), 0);
+  EXPECT_GT(bigint::random_bits(20, random).length(), 0);
+  EXPECT_EQ(bigint::random_bits(3, random).length(), 1);
+}
+
+TEST(BigintConstructor, TwosComplementPadding) {
+  EXPECT_EQ(bigint(jarray<std::uint8_t>{0xff, 0xff, 0x00, 0x00, 0x00, 0x7f}).signum(), -1);
+  EXPECT_EQ(bigint(jarray<std::uint8_t>{0xff, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04}).signum(), -1);
+  EXPECT_EQ(bigint(jarray<std::uint8_t>{0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01}).signum(), -1);
+  EXPECT_EQ(bigint(jarray<std::uint8_t>{0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01}).signum(), -1);
+  EXPECT_EQ(bigint(jarray<std::uint8_t>{0xff, 0x80, 0x00, 0x00, 0x00}).compare_to(bigint("-2147483648")), 0);
+  EXPECT_EQ(bigint::ZERO.to_string(16), "0");
+  EXPECT_EQ(bigint("255").to_string(16), "ff");
+  EXPECT_EQ(bigint("-255").to_string(16), "-ff");
+}
+
 }  // namespace
