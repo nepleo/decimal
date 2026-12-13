@@ -1,4 +1,4 @@
-#include <test_support.h>
+#include <gtest/gtest.h>
 
 #include <decimal/decimal.h>
 
@@ -12,13 +12,19 @@
 
 namespace {
 
+std::uint64_t double_bits(double value) {
+  std::uint64_t bits = 0;
+  std::memcpy(&bits, &value, sizeof(bits));
+  return bits;
+}
+
 double double_from_bits(std::uint64_t bits) {
   double value = 0;
   std::memcpy(&value, &bits, sizeof(value));
   return value;
 }
 
-bool test_fixed_double_format() {
+TEST(DecimalConversion, FixedDoubleFormat) {
   struct format_case {
     std::uint64_t bits;
     const char* expected;
@@ -40,24 +46,22 @@ bool test_fixed_double_format() {
       {UINT64_C(0x43b5ed64b744462e), "1.580029782564155E18"},
   }};
   for (const format_case& item : cases) {
-    CHECK_EQ(decimal::double_to_format_string(double_from_bits(item.bits)), item.expected);
+    EXPECT_EQ(decimal::double_to_format_string(double_from_bits(item.bits)), item.expected);
   }
-  return true;
 }
 
-bool test_shortest_double_layout() {
-  CHECK_EQ(decimal::normalize_shortest_double("1"), "1.0");
-  CHECK_EQ(decimal::normalize_shortest_double("-0"), "-0.0");
-  CHECK_EQ(decimal::normalize_shortest_double("0.001"), "0.001");
-  CHECK_EQ(decimal::normalize_shortest_double("0.0001"), "1.0E-4");
-  CHECK_EQ(decimal::normalize_shortest_double("1e+23"), "1.0E23");
-  CHECK_EQ(decimal::normalize_shortest_double("9999999"), "9999999.0");
-  CHECK_EQ(decimal::normalize_shortest_double("10000000"), "1.0E7");
-  CHECK_EQ(decimal::normalize_shortest_double("4.9e-324"), "4.9E-324");
-  return true;
+TEST(DecimalConversion, ShortestDoubleLayout) {
+  EXPECT_EQ(decimal::normalize_shortest_double("1"), "1.0");
+  EXPECT_EQ(decimal::normalize_shortest_double("-0"), "-0.0");
+  EXPECT_EQ(decimal::normalize_shortest_double("0.001"), "0.001");
+  EXPECT_EQ(decimal::normalize_shortest_double("0.0001"), "1.0E-4");
+  EXPECT_EQ(decimal::normalize_shortest_double("1e+23"), "1.0E23");
+  EXPECT_EQ(decimal::normalize_shortest_double("9999999"), "9999999.0");
+  EXPECT_EQ(decimal::normalize_shortest_double("10000000"), "1.0E7");
+  EXPECT_EQ(decimal::normalize_shortest_double("4.9e-324"), "4.9E-324");
 }
 
-bool test_random_double_round_trip() {
+TEST(DecimalConversion, RandomDoubleRoundTrip) {
   std::uint64_t state = UINT64_C(0x9e3779b97f4a7c15);
   for (std::int32_t i = 0; i < 20000; ++i) {
     state ^= state << 13;
@@ -70,20 +74,16 @@ bool test_random_double_round_trip() {
     const std::string text = decimal::double_to_format_string(value);
     char* end = nullptr;
     const double parsed = std::strtod(text.c_str(), &end);
-    CHECK(end != nullptr && *end == '\0');
-    CHECK(decimal_test::same_double(parsed, value));
+    EXPECT_TRUE(end != nullptr && *end == '\0');
+    EXPECT_EQ(double_bits(parsed), state);
   }
-  return true;
+}
+
+TEST(DecimalConversion, FloatAndLongBounds) {
+  EXPECT_FLOAT_EQ(decimal("12.125").to_float(), 12.125f);
+  EXPECT_EQ(decimal::long_overflow_check(decimal("-12.9")), -12);
+  EXPECT_EQ(decimal::long_overflow_check(decimal("-9223372036854775808")), INT64_MIN);
+  EXPECT_THROW(decimal::long_overflow_check(decimal("9223372036854775808")), std::runtime_error);
 }
 
 }  // namespace
-
-int main() {
-  if (!test_fixed_double_format()) {
-    return 1;
-  }
-  if (!test_shortest_double_layout()) {
-    return 2;
-  }
-  return test_random_double_round_trip() ? 0 : 3;
-}

@@ -20,43 +20,49 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: GCC
+          - name: Ubuntu / GCC
             os: ubuntu-latest
-            cmake_args: -DCMAKE_CXX_COMPILER=g++
-          - name: Clang
+            compiler: g++
+          - name: Ubuntu / Clang
             os: ubuntu-latest
-            cmake_args: -DCMAKE_CXX_COMPILER=clang++
-          - name: AppleClang
+            compiler: clang++
+          - name: macOS / AppleClang
             os: macos-latest
-            cmake_args: ""
-          - name: MSVC
-            os: windows-latest
-            cmake_args: ""
-          - name: clang-cl
-            os: windows-latest
-            cmake_args: -T ClangCL
+            compiler: clang++
+    env:
+      CXX: ${{ matrix.compiler }}
 
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
 
-      - name: Configure
-        run: cmake -S . -B build ${{ matrix.cmake_args }} -DDECIMAL_BUILD_TESTS=ON -DDECIMAL_INSTALL=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="${{ runner.temp }}/decimal-install"
+      - name: Install test dependencies on Ubuntu
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtest-dev libbenchmark-dev
 
-      - name: Build
-        run: cmake --build build --config Release --parallel
+      - name: Install test dependencies on macOS
+        if: runner.os == 'macOS'
+        run: brew install googletest google-benchmark
 
-      - name: Test
-        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Build and test
+        run: |
+          cmake -S . -B build/dev -DCMAKE_BUILD_TYPE=Release \
+            -DDECIMAL_BUILD_TESTS=ON -DDECIMAL_BUILD_BENCHMARKS=ON
+          cmake --build build/dev --parallel
+          ctest --test-dir build/dev --output-on-failure --no-tests=error
 
-      - name: Install
-        run: cmake --install build --config Release
+      - name: Run the README example against the installed header
+        run: |
+          cmake --install build/dev --prefix "$PWD/build/prefix"
+          awk '/^```cpp$/ {code=1; next} /^```$/ && code {exit} code' README.md > build/example.cc
+          "$CXX" -std=c++17 -Ibuild/prefix/include build/example.cc -o build/example
+          build/example
 
-      - name: Configure installed-package consumer
-        run: cmake -S test/install -B consumer-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="${{ runner.temp }}/decimal-install"
-
-      - name: Build installed-package consumer
-        run: cmake --build consumer-build --config Release --parallel
-
-      - name: Test installed-package consumer
-        run: ctest --test-dir consumer-build -C Release --output-on-failure
+      - name: Check header function coverage
+        if: runner.os == 'macOS'
+        run: |
+          cmake -S . -B build/coverage -DCMAKE_BUILD_TYPE=Debug \
+            -DDECIMAL_BUILD_TESTS=ON -DDECIMAL_ENABLE_COVERAGE=ON \
+            -DLLVM_COV="$(xcrun --find llvm-cov)" -DLLVM_PROFDATA="$(xcrun --find llvm-profdata)"
+          cmake --build build/coverage --target check_coverage --parallel

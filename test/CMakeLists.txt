@@ -1,39 +1,54 @@
-function(decimal_add_test target test_name source)
-  add_executable(${target} ${source})
-  target_link_libraries(${target} PRIVATE decimal::decimal)
-  target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
-  add_test(NAME ${test_name} COMMAND ${target})
-endfunction()
+find_package(GTest CONFIG REQUIRED)
+include(GoogleTest)
 
-decimal_add_test(decimal_jarray_test decimal.jarray container/jarray_test.cc)
+add_executable(decimal_tests
+  bigint_bits.cc
+  bigint_conv.cc
+  bigint_core.cc
+  bigint_ctor.cc
+  bigint_div.cc
+  bigint_math.cc
+  bigint_mod.cc
+  math_context.cc
+  decimal_conv.cc
+  decimal_core.cc
+  decimal_ctor.cc
+  decimal_div.cc
+  decimal_math.cc
+  decimal_round.cc
+  intrinsics.cc
+  jarray.cc
+  mutable_math.cc
+  mutable_store.cc
+  round_mode.cc
+  sieve.cc
+  signed_mutable.cc)
+target_link_libraries(decimal_tests PRIVATE decimal::decimal GTest::gtest_main)
+gtest_discover_tests(decimal_tests)
 
-decimal_add_test(decimal_constructor_test decimal.constructor decimal/constructor_test.cc)
-decimal_add_test(decimal_arithmetic_test decimal.arithmetic decimal/arithmetic_test.cc)
-decimal_add_test(decimal_division_test decimal.division decimal/division_test.cc)
-decimal_add_test(decimal_rounding_scale_test decimal.rounding_scale decimal/rounding_scale_test.cc)
-decimal_add_test(decimal_internal_test decimal.internal decimal/internal_test.cc)
-decimal_add_test(decimal_conversion_test decimal.conversion decimal/conversion_test.cc)
+# Keep the different inline implementations in separate executables.
+add_executable(decimal_portable_tests intrinsics.cc)
+target_link_libraries(decimal_portable_tests PRIVATE decimal::decimal GTest::gtest_main)
+target_compile_definitions(decimal_portable_tests PRIVATE DECIMAL_DISABLE_INTRINSICS=1)
+gtest_discover_tests(decimal_portable_tests TEST_PREFIX "Portable.")
 
-decimal_add_test(bigint_constructor_test bigint.constructor bigint/constructor_test.cc)
-decimal_add_test(bigint_arithmetic_test bigint.arithmetic bigint/arithmetic_test.cc)
-decimal_add_test(bigint_division_test bigint.division bigint/division_test.cc)
-decimal_add_test(bigint_bit_test bigint.bit bigint/bit_test.cc)
-decimal_add_test(bigint_modular_prime_test bigint.modular_prime bigint/modular_prime_test.cc)
-decimal_add_test(bigint_conversion_test bigint.conversion bigint/conversion_test.cc)
-decimal_add_test(bigint_internal_test bigint.internal bigint/internal_test.cc)
+option(DECIMAL_ENABLE_COVERAGE "Check decimal.h function coverage with Clang and LLVM" OFF)
+if(DECIMAL_ENABLE_COVERAGE)
+  if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    message(FATAL_ERROR "DECIMAL_ENABLE_COVERAGE requires Clang or AppleClang")
+  endif()
+  get_filename_component(compiler_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
+  find_program(LLVM_PROFDATA llvm-profdata HINTS "${compiler_dir}")
+  find_program(LLVM_COV llvm-cov HINTS "${compiler_dir}")
+  if(NOT LLVM_PROFDATA OR NOT LLVM_COV)
+    message(FATAL_ERROR "Install llvm-profdata and llvm-cov matching the compiler")
+  endif()
 
-find_package(Python3 COMPONENTS Interpreter REQUIRED)
-
-add_test(
-  NAME decimal.function_coverage
-  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/function_coverage_test.py
-          --type decimal ${PROJECT_SOURCE_DIR}/include/decimal/decimal.h ${CMAKE_CURRENT_SOURCE_DIR})
-
-add_test(
-  NAME bigint.function_coverage
-  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/function_coverage_test.py
-          --type bigint ${PROJECT_SOURCE_DIR}/include/decimal/decimal.h ${CMAKE_CURRENT_SOURCE_DIR})
-
-decimal_add_test(decimal_intrinsics_test decimal.intrinsics compiler/intrinsics_test.cc)
-decimal_add_test(decimal_portable_test decimal.portable compiler/intrinsics_test.cc)
-target_compile_definitions(decimal_portable_test PRIVATE DECIMAL_DISABLE_INTRINSICS=1)
+  target_compile_options(decimal_tests PRIVATE -O0 -fprofile-instr-generate -fcoverage-mapping)
+  target_link_options(decimal_tests PRIVATE -fprofile-instr-generate)
+  add_custom_target(check_coverage
+    COMMAND sh "${CMAKE_CURRENT_LIST_DIR}/coverage.sh"
+            "$<TARGET_FILE:decimal_tests>" "${PROJECT_SOURCE_DIR}/include/decimal/decimal.h"
+            "${LLVM_PROFDATA}" "${LLVM_COV}"
+    DEPENDS decimal_tests VERBATIM USES_TERMINAL)
+endif()

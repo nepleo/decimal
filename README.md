@@ -1,153 +1,75 @@
 # decimal
 
-English | [简体中文](README.zh-CN.md) | [Documentation](https://nepleo.github.io/decimal/) |
-[HTML preview](https://htmlpreview.github.io/?https://github.com/nepleo/decimal/blob/main/docs/index.html)
+[![CI](https://github.com/nepleo/decimal/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/nepleo/decimal/actions/workflows/ci.yml?query=branch%3Amain)
+[![Last commit](https://img.shields.io/github/last-commit/nepleo/decimal/main)](https://github.com/nepleo/decimal/commits/main/)
+[![C++17](https://img.shields.io/badge/C%2B%2B-17-245c97)](CMakeLists.txt)
+[![Header only](https://img.shields.io/badge/header--only-decimal.h-087e73)](include/decimal/decimal.h)
+[![MIT](https://img.shields.io/badge/license-MIT-d5a028)](LICENSE)
 
-[![CI](https://github.com/nepleo/decimal/actions/workflows/ci.yml/badge.svg)](https://github.com/nepleo/decimal/actions/workflows/ci.yml)
-[![Documentation](https://img.shields.io/badge/docs-GitHub%20Pages-346ddb)](https://nepleo.github.io/decimal/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Repository views](https://hits.sh/github.com/nepleo/decimal.svg?label=Repository%20views&color=346ddb&logo=github)](https://hits.sh/github.com/nepleo/decimal/)
+A single C++17 header for arbitrary-precision decimal arithmetic. Parse decimal text exactly, keep meaningful trailing zeros, and choose how division and rounding work.
 
+单头文件的 C++17 任意精度十进制库。支持精确解析十进制文本、保留末尾零，以及按小数位数或有效数字舍入。
 
-decimal is a header-only C++17 library for exact, arbitrary-precision decimal arithmetic. It is designed for money,
-rates, measurements, and other calculations where binary floating-point surprises are unacceptable.
+## Example / 示例
+
+Three items at 19.99 each, with 7.5% tax rounded once to cents using half-even rounding.  
+单价 19.99，购买三件。按 7.5% 计税，税额用“最接近，遇半取偶”舍入到分。
 
 ```cpp
 #include <decimal/decimal.h>
-
 #include <iostream>
 
 int main() {
-  const decimal unit_price("19.99");
-  const decimal quantity(3);
-  const decimal total = unit_price.multiply(quantity).set_scale(2, round_mode::HALF_EVEN);
-
-  std::cout << total.to_plain_string() << '\n';  // 59.97
+  const auto subtotal = decimal("19.99").multiply(decimal(3));
+  const auto tax = subtotal.multiply(decimal("0.075")).set_scale(2, round_mode::HALF_EVEN);
+  std::cout << subtotal.add(tax).to_plain_string() << '\n';  // 64.47
 }
 ```
 
-## Why decimal?
+Use strings for exact decimal literals. `decimal(0.1)` preserves the exact value of the binary `double`.  
+精确输入请用 `decimal("0.1")`。传入 `double` 时，构造函数会保留该二进制浮点数的实际值。
 
-Many decimal fractions cannot be represented exactly by binary floating-point types. This matters when values must
-remain reproducible across parsing, calculation, storage, and display.
-
-```cpp
-const decimal exact("0.1");
-const decimal from_binary(0.1);
-
-exact.to_plain_string();        // 0.1
-from_binary.to_plain_string();  // Exact decimal value of the binary double.
-```
-
-Use `decimal` when decimal input must remain exact, rounding rules are part of the domain, values can exceed fixed
-integer ranges, or scale is meaningful. Use `double` when approximate binary floating-point arithmetic is expected
-and its hardware-oriented performance is more important than decimal representation.
-
-## Highlights
-
-- Header-only and dependency-free.
-- Arbitrary-precision decimal values backed by arbitrary-precision integers.
-- Exact addition, subtraction, multiplication, comparison, and terminating division.
-- Explicit scale and eight rounding modes, including `HALF_EVEN` and `UNNECESSARY`.
-- Precision-controlled operations through `math_context`.
-- Plain, engineering, and scientific string representations.
-- Portable C++17 fallback plus optimized compiler intrinsics when available.
-- Tested with GCC, Clang, AppleClang, MSVC, and clang-cl in CI.
-
-## Choose the right input
-
-| Input | Recommended API | Use it for |
+| Task / 场景 | Expression / 调用 | Result / 结果 |
 | --- | --- | --- |
-| Exact decimal text | `decimal("123.45")` | Money, rates, serialized values, user input |
-| Integer value | `decimal(std::int64_t{42})` | Counts and already scaled integer-free values |
-| Unscaled integer and scale | `decimal::value_of(12345, 2)` | Database values and fixed-point protocols |
-| Canonical decimal form of a `double` | `decimal::value_of(0.1)` | Interoperating with an existing floating-point API |
-| Exact value represented by a `double` | `decimal(0.1)` | Inspecting or preserving the binary floating-point value |
+| Cents / 分转元 | `decimal::value_of(12345, 2)` | `123.45` |
+| Exact division / 精确除法 | `decimal(1).divide(decimal(8))` | `0.125` |
+| Two decimal places / 保留两位小数 | `decimal(1).divide(decimal(8), 2, round_mode::HALF_EVEN)` | `0.12` |
+| Six significant digits / 六位有效数字 | `decimal(2).divide(decimal(3), math_context(6, round_mode::HALF_UP))` | `0.666667` |
+| Beyond int64 / 超过 64 位整数 | `decimal("9223372036854775807").add(decimal(1))` | `9223372036854775808` |
+| Numeric comparison / 比较数值 | `decimal("2.0").compare_to(decimal("2.00"))` | `0` |
+| Same value and scale / 数值和标度均相同 | `decimal("2.0").equals(decimal("2.00"))` | `false` |
 
-`scale` is the number of digits to the right of the decimal point. `math_context::precision()` limits significant
-digits across an operation. For example, `set_scale(2, mode)` answers "keep two fractional digits", while
-`math_context(6, mode)` answers "keep six significant digits".
+Exact division throws `std::runtime_error` for non-terminating quotients such as 1/3. Specify a scale and rounding mode or a `math_context` for these cases.  
+精确除法遇到 1/3 这样的无限循环小数会抛出 `std::runtime_error`。可显式指定小数位数和舍入模式，或传入 `math_context`。
 
-## Installation
+## Build / 使用
 
-### Add the repository as a subdirectory
+Add `include/` to the include path. Use GCC or Clang (including AppleClang) with C++17 and native 128-bit integers. No runtime library is required.  
+将 `include/` 加入头文件搜索路径。编译器需支持 C++17 和原生 128 位整数，可用 GCC、Clang 或 AppleClang。无需额外链接 decimal 库。
 
 ```cmake
 add_subdirectory(path/to/decimal)
-
-add_executable(my_app main.cc)
 target_link_libraries(my_app PRIVATE decimal::decimal)
 ```
 
-Tests and installation rules remain disabled when decimal is a subproject unless `DECIMAL_BUILD_TESTS` or
-`DECIMAL_INSTALL` is explicitly enabled.
+For an installed package, replace `add_subdirectory(...)` with `find_package(decimal CONFIG REQUIRED)`.  
+使用已安装的 CMake 包时，将第一行换成 `find_package(decimal CONFIG REQUIRED)`。
 
-### Use an installed CMake package
+## Benchmarks / 性能对比
 
-```sh
-cmake -S . -B build \
-  -DDECIMAL_BUILD_TESTS=OFF \
-  -DCMAKE_INSTALL_PREFIX=/path/to/decimal-install
-cmake --build build
-cmake --install build
-```
+[Google Benchmark source / 基准源码](benchmark/decimal.cc) · [CMake](benchmark/CMakeLists.txt)
 
-```cmake
-find_package(decimal 0.1 CONFIG REQUIRED)
+The unscaled integer determines storage. For example, `1.000000000000000000` fits in `int64_t`, while `1.0000000000000000000` needs a `bigint`. Both represent one.  
+存储方式取决于去掉小数点后的整数。同样是 1，保留 18 位小数时系数是 10¹⁸，保留 19 位时则是 10¹⁹。后者需要动态分配大整数的存储空间。
 
-add_executable(my_app main.cc)
-target_link_libraries(my_app PRIVATE decimal::decimal)
-```
+| Filter / 分组 | Inputs → result / 输入 → 结果 | Example / 示例 |
+| --- | --- | --- |
+| `Compact/` | `int64` → `int64` | `123.75 × 2.5` |
+| `Inflated/` | `bigint` → `bigint` | 30-digit × 26-digit / 30 位数乘 26 位数 |
+| `Mixed/` | `bigint`, `int64` → `bigint` | 30-digit ÷ 2.5 / 30 位数除以 2.5 |
+| `Promote/` | `int64`, `int64` → `bigint` | `9223372036854775807 + 2` |
+| `Demote/` | `bigint` → `int64` | Round to 16 significant digits / 舍入到 16 位有效数字 |
 
-Pass `-DCMAKE_PREFIX_PATH=/path/to/decimal-install` when the package is installed outside a standard prefix.
+The benchmark checks the storage of decimal operands and results before timing. `INT64_MIN` is reserved as the `INFLATED` sentinel.  
+计时前会检查十进制操作数和结果的实际存储方式。`INT64_MIN` 是 `INFLATED` 标记，该值也走大整数路径。
 
-## Requirements and portability
-
-- A C++17-compatible compiler.
-- CMake 3.16 or later when using the CMake package or building the tests.
-
-decimal detects capabilities instead of assuming a compiler family. GCC and Clang can use built-in bit, overflow,
-and native 128-bit integer operations. MSVC and clang-cl use supported `<intrin.h>` operations. Other compilers and
-architectures use dependency-free portable implementations.
-
-Define `DECIMAL_DISABLE_INTRINSICS=1` before including the header to force the portable implementation when validating
-a new compiler or target.
-
-## Performance snapshot
-
-This snapshot measures the compact `int64` fast path on macOS 13.7.8 with an Apple M1 Pro. Values are geometric mean
-nanoseconds per operation, and lower is better. Results describe this environment rather than a cross-platform guarantee.
-
-[![C++ decimal benchmark results](docs/benchmark.svg)](docs/benchmark.svg)
-
-## Documentation
-
-The [online manual](https://nepleo.github.io/decimal/) contains:
-
-- A task-oriented introduction to value, scale, precision, and rounding.
-- Detailed documentation for every application-facing `decimal` function family.
-- Guidance for choosing division, conversion, and formatting overloads.
-- Runnable examples for money, exchange rates, CSV input, loans, and exactness checks.
-- Advanced references for `round_mode`, `math_context`, and `bigint`.
-
-If the custom domain is temporarily unavailable, use the
-[HTML preview](https://htmlpreview.github.io/?https://github.com/nepleo/decimal/blob/main/docs/index.html).
-
-## Building and testing
-
-```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel
-ctest --test-dir build --output-on-failure
-```
-
-For a multi-configuration generator, add `--config Release` when building and `-C Release` when running CTest.
-
-| CMake option | Top-level default | Subproject default | Description |
-| --- | --- | --- | --- |
-| `DECIMAL_BUILD_TESTS` | `ON` | `OFF` | Build the test suite |
-| `DECIMAL_INSTALL` | `ON` | `OFF` | Generate installation rules |
-
-## License
-
-decimal is available under the [MIT License](LICENSE).

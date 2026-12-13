@@ -1,10 +1,10 @@
 #ifndef DECIMAL_H_
 #define DECIMAL_H_
 
-#if defined(_MSVC_LANG)
-#if _MSVC_LANG < 201703L
-#error "decimal requires C++17 or later"
-#endif
+#if !defined(__GNUC__) && !defined(__clang__)
+#error "decimal requires GCC or Clang"
+#elif !defined(__SIZEOF_INT128__)
+#error "decimal requires native 128-bit integer support"
 #elif __cplusplus < 201703L
 #error "decimal requires C++17 or later"
 #endif
@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
@@ -31,9 +32,6 @@
 #include <vector>
 
 // 前向声明
-namespace decimal_detail {
-struct uint128_words;
-}
 struct math_context;
 struct mutable_bigint;
 struct signed_mutable_bigint;
@@ -43,234 +41,32 @@ struct decimal;
 template <typename T>
 struct jarray;
 
-// 编译器能力选择如下. portable 表示使用不依赖编译器扩展的纯 C++ 实现.
-//
-// +-------------+---------------+---------------+------------------+------------------+
-// | Compiler    | Bit ops       | Overflow      | 128-bit multiply | 128-bit divide   |
-// +-------------+---------------+---------------+------------------+------------------+
-// | GCC         | __builtin_*   | __builtin_*   | __int128         | __int128         |
-// | Clang       | __builtin_*   | __builtin_*   | __int128         | __int128         |
-// | MSVC x64    | _BitScan*     | portable      | _umul128         | _udiv128         |
-// | clang-cl    | __builtin_*   | __builtin_*   | _umul128         | portable         |
-// | MSVC ARM64  | _BitScan*     | portable      | __umulh          | portable         |
-// | Other C++17 | portable      | portable      | portable         | portable         |
-// +-------------+---------------+---------------+------------------+------------------+
-//
-// 定义 DECIMAL_DISABLE_INTRINSICS=1 时,所有编译器都强制使用 portable 实现.
-
-#if defined(DECIMAL_DISABLE_INTRINSICS) && DECIMAL_DISABLE_INTRINSICS
-#define DECIMAL_DETAIL_INTRINSICS_DISABLED 1
-#else
-#define DECIMAL_DETAIL_INTRINSICS_DISABLED 0
-#endif
-
-#if defined(__has_builtin)
-#define DECIMAL_DETAIL_HAS_BUILTIN(x) __has_builtin(x)
-#else
-#define DECIMAL_DETAIL_HAS_BUILTIN(x) 0
-#endif
-
-#if !DECIMAL_DETAIL_INTRINSICS_DISABLED && (DECIMAL_DETAIL_HAS_BUILTIN(__builtin_clz) || defined(__GNUC__))
-#define DECIMAL_DETAIL_HAS_BIT_BUILTINS 1
-#else
-#define DECIMAL_DETAIL_HAS_BIT_BUILTINS 0
-#endif
-
-#if !DECIMAL_DETAIL_INTRINSICS_DISABLED && (DECIMAL_DETAIL_HAS_BUILTIN(__builtin_add_overflow) || defined(__GNUC__))
-#define DECIMAL_DETAIL_HAS_OVERFLOW_BUILTINS 1
-#else
-#define DECIMAL_DETAIL_HAS_OVERFLOW_BUILTINS 0
-#endif
-
-#if !DECIMAL_DETAIL_INTRINSICS_DISABLED && defined(__SIZEOF_INT128__) && !defined(_MSC_VER)
-#define DECIMAL_DETAIL_HAS_NATIVE_INT128 1
-#else
-#define DECIMAL_DETAIL_HAS_NATIVE_INT128 0
-#endif
-
-// MSVC 和 clang-cl 都可以包含 <intrin.h>,但其中可用的 intrinsic 不完全相同.
-#if !DECIMAL_DETAIL_INTRINSICS_DISABLED && defined(_MSC_VER)
-#define DECIMAL_DETAIL_HAS_MSVC_INTRINSICS 1
-#include <intrin.h>
-#else
-#define DECIMAL_DETAIL_HAS_MSVC_INTRINSICS 0
-#endif
-
-// _udiv128 仅在真正的 MSVC x64 环境中可用. clang-cl 的 <intrin.h> 提供
-// _umul128,但不提供 _udiv128,所以 clang-cl 的 128 位除法必须走通用实现.
-#if DECIMAL_DETAIL_HAS_MSVC_INTRINSICS && defined(_M_X64) && !defined(__clang__) && !defined(__GNUC__) && \
-    _MSC_VER >= 1920
-#define DECIMAL_DETAIL_HAS_MSVC_DIV128 1
-#else
-#define DECIMAL_DETAIL_HAS_MSVC_DIV128 0
-#endif
-
-#if DECIMAL_DETAIL_HAS_NATIVE_INT128 || DECIMAL_DETAIL_HAS_MSVC_DIV128
-#define DECIMAL_DETAIL_HAS_FAST_DIV128 1
-#else
-#define DECIMAL_DETAIL_HAS_FAST_DIV128 0
-#endif
-
-#if DECIMAL_DETAIL_INTRINSICS_DISABLED && (DECIMAL_DETAIL_HAS_BIT_BUILTINS || DECIMAL_DETAIL_HAS_OVERFLOW_BUILTINS || \
-                                           DECIMAL_DETAIL_HAS_NATIVE_INT128 || DECIMAL_DETAIL_HAS_MSVC_INTRINSICS)
-#error "DECIMAL_DISABLE_INTRINSICS must disable all compiler intrinsics"
-#endif
-
 namespace decimal_detail {
-
-struct uint128_words {
-  std::uint64_t high;
-  std::uint64_t low;
-};
 
 inline int count_trailing_zeros(std::uint32_t value) noexcept {
   if (value == 0) {
     return 32;
   }
-#if DECIMAL_DETAIL_HAS_BIT_BUILTINS
   return __builtin_ctz(value);
-#elif DECIMAL_DETAIL_HAS_MSVC_INTRINSICS
-  unsigned long index = 0;
-  _BitScanForward(&index, value);
-  return static_cast<int>(index);
-#else
-  int count = 0;
-  while ((value & 1U) == 0) {
-    value >>= 1;
-    ++count;
-  }
-  return count;
-#endif
 }
 
 inline int count_leading_zeros(std::uint32_t value) noexcept {
   if (value == 0) {
     return 32;
   }
-#if DECIMAL_DETAIL_HAS_BIT_BUILTINS
   return __builtin_clz(value);
-#elif DECIMAL_DETAIL_HAS_MSVC_INTRINSICS
-  unsigned long index = 0;
-  _BitScanReverse(&index, value);
-  return 31 - static_cast<int>(index);
-#else
-  int count = 0;
-  for (std::uint32_t bit = UINT32_C(1) << 31; (value & bit) == 0; bit >>= 1) {
-    ++count;
-  }
-  return count;
-#endif
 }
 
 inline int count_leading_zeros(std::uint64_t value) noexcept {
   if (value == 0) {
     return 64;
   }
-#if DECIMAL_DETAIL_HAS_BIT_BUILTINS
   return __builtin_clzll(static_cast<unsigned long long>(value));
-#elif DECIMAL_DETAIL_HAS_MSVC_INTRINSICS && (defined(_M_X64) || defined(_M_ARM64))
-  unsigned long index = 0;
-  _BitScanReverse64(&index, value);
-  return 63 - static_cast<int>(index);
-#elif DECIMAL_DETAIL_HAS_MSVC_INTRINSICS
-  const std::uint32_t high = static_cast<std::uint32_t>(value >> 32);
-  return high != 0 ? count_leading_zeros(high) : 32 + count_leading_zeros(static_cast<std::uint32_t>(value));
-#else
-  int count = 0;
-  for (std::uint64_t bit = UINT64_C(1) << 63; (value & bit) == 0; bit >>= 1) {
-    ++count;
-  }
-  return count;
-#endif
-}
-
-inline int population_count(std::uint32_t value) noexcept {
-#if DECIMAL_DETAIL_HAS_BIT_BUILTINS
-  return __builtin_popcount(value);
-#else
-  value -= (value >> 1) & UINT32_C(0x55555555);
-  value = (value & UINT32_C(0x33333333)) + ((value >> 2) & UINT32_C(0x33333333));
-  value = (value + (value >> 4)) & UINT32_C(0x0f0f0f0f);
-  return static_cast<int>((value * UINT32_C(0x01010101)) >> 24);
-#endif
-}
-
-inline bool add_overflow(std::int64_t lhs, std::int64_t rhs, std::int64_t* result) noexcept {
-#if DECIMAL_DETAIL_HAS_OVERFLOW_BUILTINS
-  return __builtin_add_overflow(lhs, rhs, result);
-#else
-  if ((rhs > 0 && lhs > (std::numeric_limits<std::int64_t>::max)() - rhs) ||
-      (rhs < 0 && lhs < (std::numeric_limits<std::int64_t>::min)() - rhs)) {
-    return true;
-  }
-  *result = lhs + rhs;
-  return false;
-#endif
-}
-
-inline bool multiply_overflow(std::int64_t lhs, std::int64_t rhs, std::int64_t* result) noexcept {
-#if DECIMAL_DETAIL_HAS_OVERFLOW_BUILTINS
-  return __builtin_mul_overflow(lhs, rhs, result);
-#else
-  if (lhs == 0 || rhs == 0) {
-    *result = 0;
-    return false;
-  }
-  const std::int64_t maximum = (std::numeric_limits<std::int64_t>::max)();
-  const std::int64_t minimum = (std::numeric_limits<std::int64_t>::min)();
-  const bool overflow = lhs > 0 ? (rhs > 0 ? lhs > maximum / rhs : rhs < minimum / lhs)
-                                : (rhs > 0 ? lhs < minimum / rhs : rhs < maximum / lhs);
-  if (overflow) {
-    return true;
-  }
-  *result = lhs * rhs;
-  return false;
-#endif
 }
 
 inline std::uint64_t unsigned_magnitude(std::int64_t value) noexcept {
   return value < 0 ? static_cast<std::uint64_t>(-(value + 1)) + 1 : static_cast<std::uint64_t>(value);
 }
-
-inline uint128_words multiply_64x64(std::uint64_t lhs, std::uint64_t rhs) noexcept {
-#if DECIMAL_DETAIL_HAS_NATIVE_INT128
-  __extension__ using native_uint128 = unsigned __int128;
-  const native_uint128 product = static_cast<native_uint128>(lhs) * rhs;
-  return {static_cast<std::uint64_t>(product >> 64), static_cast<std::uint64_t>(product)};
-#elif DECIMAL_DETAIL_HAS_MSVC_INTRINSICS && defined(_M_X64)
-  std::uint64_t high = 0;
-  const std::uint64_t low = _umul128(lhs, rhs, &high);
-  return {high, low};
-#elif DECIMAL_DETAIL_HAS_MSVC_INTRINSICS && defined(_M_ARM64)
-  return {__umulh(lhs, rhs), lhs * rhs};
-#else
-  const std::uint64_t lhs_high = lhs >> 32;
-  const std::uint64_t lhs_low = lhs & UINT32_MAX;
-  const std::uint64_t rhs_high = rhs >> 32;
-  const std::uint64_t rhs_low = rhs & UINT32_MAX;
-  const std::uint64_t low_product = lhs_low * rhs_low;
-  const std::uint64_t middle1 = lhs_high * rhs_low + (low_product >> 32);
-  const std::uint64_t middle1_low = middle1 & UINT32_MAX;
-  const std::uint64_t middle2 = lhs_low * rhs_high + middle1_low;
-  const std::uint64_t high = lhs_high * rhs_high + (middle1 >> 32) + (middle2 >> 32);
-  const std::uint64_t low = (middle2 << 32) | (low_product & UINT32_MAX);
-  return {high, low};
-#endif
-}
-
-#if DECIMAL_DETAIL_HAS_FAST_DIV128
-inline std::uint64_t divide_128_by_64(std::uint64_t high, std::uint64_t low, std::uint64_t divisor,
-                                      std::uint64_t* remainder) noexcept {
-#if DECIMAL_DETAIL_HAS_NATIVE_INT128
-  __extension__ using native_uint128 = unsigned __int128;
-  const native_uint128 dividend = (static_cast<native_uint128>(high) << 64) | low;
-  *remainder = static_cast<std::uint64_t>(dividend % divisor);
-  return static_cast<std::uint64_t>(dividend / divisor);
-#else
-  return _udiv128(high, low, divisor, remainder);
-#endif
-}
-#endif
 
 }  // namespace decimal_detail
 
@@ -423,7 +219,7 @@ struct math_context {
 
   // 返回由 precision 和 rounding_mode 共同计算的稳定哈希值
   std::int32_t hash_code() const {
-    return precision_ + static_cast<std::int32_t>(rounding_mode_) * 59;
+    return static_cast<std::int32_t>(precision_ + static_cast<std::uint32_t>(rounding_mode_) * 59U);
   }
 
   std::int32_t precision_{0};
@@ -933,8 +729,7 @@ struct mutable_bigint {
     offset += 2;
 
     std::uint64_t product = (dl & 0xffffffffULL) * x_long;
-    std::int64_t difference =
-        static_cast<std::int64_t>(static_cast<std::int32_t>(q[offset])) - static_cast<std::int64_t>(product);
+    std::uint32_t difference = q[offset] - static_cast<std::uint32_t>(product);
     q[offset--] = static_cast<std::uint32_t>(difference);
     std::uint64_t carry = (product >> 32) + (((static_cast<std::uint64_t>(difference) & 0xffffffffULL) >
                                               ((~static_cast<std::uint32_t>(product)) & 0xffffffffULL))
@@ -942,7 +737,7 @@ struct mutable_bigint {
                                                  : 0);
 
     product = (dh & 0xffffffffULL) * x_long + carry;
-    difference = static_cast<std::int64_t>(static_cast<std::int32_t>(q[offset])) - static_cast<std::int64_t>(product);
+    difference = q[offset] - static_cast<std::uint32_t>(product);
     q[offset--] = static_cast<std::uint32_t>(difference);
     carry = (product >> 32) + (((static_cast<std::uint64_t>(difference) & 0xffffffffULL) >
                                 ((~static_cast<std::uint32_t>(product)) & 0xffffffffULL))
@@ -961,8 +756,7 @@ struct mutable_bigint {
 
     for (std::int32_t j = len - 1; j >= 0; --j) {
       const std::uint64_t product = (a[j] & 0xffffffffULL) * x_long + carry;
-      const std::int64_t difference =
-          static_cast<std::int64_t>(static_cast<std::int32_t>(q[offset])) - static_cast<std::int64_t>(product);
+      const std::uint32_t difference = q[offset] - static_cast<std::uint32_t>(product);
       q[offset--] = static_cast<std::uint32_t>(difference);
       carry = (product >> 32) + (((static_cast<std::uint64_t>(difference) & 0xffffffffULL) >
                                   ((~static_cast<std::uint32_t>(product)) & 0xffffffffULL))
@@ -983,8 +777,7 @@ struct mutable_bigint {
 
     for (std::int32_t j = len - 1; j >= 0; --j) {
       const std::uint64_t product = (a[j] & 0xffffffffULL) * x_long + carry;
-      const std::int64_t difference =
-          static_cast<std::int64_t>(static_cast<std::int32_t>(q[offset--])) - static_cast<std::int64_t>(product);
+      const std::uint32_t difference = q[offset--] - static_cast<std::uint32_t>(product);
       carry = (product >> 32) + (((static_cast<std::uint64_t>(difference) & 0xffffffffULL) >
                                   ((~static_cast<std::uint32_t>(product)) & 0xffffffffULL))
                                      ? 1
@@ -1011,15 +804,12 @@ struct mutable_bigint {
   // 将无符号 64 位数 (dh, dl) 加回 result 的指定位置并返回最高进位
   // 用于双 limb 除数的商估计校正
   std::int32_t divadd_long(std::uint32_t dh, std::uint32_t dl, jarray<std::uint32_t>& result, std::int32_t offset) {
-    std::uint64_t carry = 0;
-
     std::uint64_t sum = (dl & 0xffffffffULL) + (result[1 + offset] & 0xffffffffULL);
     result[1 + offset] = static_cast<std::uint32_t>(sum);
 
-    sum = (dh & 0xffffffffULL) + (result[offset] & 0xffffffffULL) + carry;
+    sum = (dh & 0xffffffffULL) + (result[offset] & 0xffffffffULL) + (sum >> 32);
     result[offset] = static_cast<std::uint32_t>(sum);
-    carry = sum >> 32;
-    return static_cast<std::int32_t>(carry);
+    return static_cast<std::int32_t>(sum >> 32);
   }
 
   // 将 src[src_from, src_from + src_len) 左移 shift bit 后写入 dst 的指定位置
@@ -1138,11 +928,10 @@ struct mutable_bigint {
     quotient.int_len_ = limit;
     jarray<std::uint32_t>& q = quotient.value_;
 
-    if (rem.int_len_ == nlen) {
-      rem.offset_ = 0;
-      rem.value_[0] = 0;
-      ++rem.int_len_;
-    }
+    // 归一化时已预留一个高位 limb
+    rem.offset_ = 0;
+    rem.value_[0] = 0;
+    ++rem.int_len_;
 
     const std::uint32_t dh = divisor[0];
     const std::uint64_t dh_long = dh & 0xffffffffULL;
@@ -1221,7 +1010,7 @@ struct mutable_bigint {
     }
     quotient.normalize();
     if (need_remainder) {
-      return std::move(rem);
+      return rem;
     }
     return mutable_bigint();
   }
@@ -1387,7 +1176,8 @@ struct mutable_bigint {
 
     mutable_bigint r;
     mutable_bigint d;
-    if (compare_shifted(b, n) < 0) {
+    // 最高 n 个 limb 相等时,商的初始估计饱和为基数减一
+    if (a12.compare_shifted(b1, n) < 0) {
       r = a12.divide2n1n(b1, quotient);
       quotient.multiply(b2, d);
     } else {
@@ -1615,12 +1405,10 @@ struct mutable_bigint {
       }
 
       rem.value_[j + rem.offset_] = 0;
-      const std::int32_t borrow = mulsub_long(rem.value_, dh, dl, qhat, j + rem.offset_);
-
-      if (static_cast<std::int32_t>((borrow + 0x80000000U)) > nh2) {
-        divadd_long(dh, dl, rem.value_, j + 1 + rem.offset_);
-        --qhat;
-      }
+      // 双 limb 的估商校正已经使用完整除数,相减不再需要加回
+      const auto borrow = mulsub_long(rem.value_, dh, dl, qhat, j + rem.offset_);
+      assert(static_cast<std::uint32_t>(borrow) <= nh);
+      (void)borrow;
 
       q[j] = qhat;
     }
@@ -1633,11 +1421,18 @@ struct mutable_bigint {
     rem.normalize();
   }
 
+  static std::int32_t sqrt_shift(std::uint64_t bits) {
+    if (bits > 2ULL * INT32_MAX) {
+      throw std::runtime_error("bit length overflow");
+    }
+    return static_cast<std::int32_t>((bits + 1) / 2);
+  }
+
   // 返回当前非负 magnitude 的整数平方根
   // 结果是满足 s * s <= this 的最大整数 s,等价于 floor(sqrt(this))
   mutable_bigint sqrt() {
     if (is_zero()) {
-      return mutable_bigint(0);
+      return mutable_bigint();
     }
     if (int_len_ == 1 && (value_[offset_] & 0xffffffffULL) < 4) {
       return ONE;
@@ -1661,11 +1456,8 @@ struct mutable_bigint {
       }
     }
 
-    if ((bits + 1) / 2 > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())) {
-      throw std::runtime_error("bit length overflow");
-    }
     mutable_bigint xk(1);
-    xk.left_shift(static_cast<std::int32_t>(((bits + 1) / 2)));
+    xk.left_shift(sqrt_shift(bits));
 
     mutable_bigint xk1;
     while (true) {
@@ -1717,6 +1509,12 @@ struct mutable_bigint {
     mutable_bigint u(*this);
     mutable_bigint vv(v);
     mutable_bigint r;
+    if (u.is_zero()) {
+      return vv;
+    }
+    if (vv.is_zero()) {
+      return u;
+    }
 
     const std::int32_t s1 = u.get_lowest_set_bit();
     const std::int32_t s2 = vv.get_lowest_set_bit();
@@ -1730,9 +1528,8 @@ struct mutable_bigint {
     mutable_bigint* t = u_odd ? &vv : &u;
     std::int32_t tsign = u_odd ? -1 : 1;
 
-    std::int32_t lb = 0;
-    while ((lb = t->get_lowest_set_bit()) >= 0) {
-      t->right_shift(lb);
+    for (;;) {
+      t->right_shift(t->get_lowest_set_bit());
       assert((tsign > 0 && t == &u) || (tsign < 0 && t == &vv));
 
       if (u.int_len_ < 2 && vv.int_len_ < 2) {
@@ -2285,7 +2082,7 @@ struct mutable_bigint {
 
     while (x > 0) {
       --x;
-      if (carry == 0 && result_is_value && rstart == x + offset_) {
+      if (carry == 0 && rstart == x + offset_) {
         return;
       }
       sum = (value_[x + offset_] & 0xffffffffULL) + carry;
@@ -2353,7 +2150,7 @@ struct mutable_bigint {
 
     while (x > 0) {
       --x;
-      if (carry == 0 && result_is_value && rstart == x + offset_) {
+      if (carry == 0 && rstart == x + offset_) {
         return;
       }
       sum = (value_[x + offset_] & 0xffffffffULL) + carry;
@@ -2871,9 +2668,7 @@ struct bigint {
     } else if (signum == 0) {
       throw std::invalid_argument("signum-magnitude mismatch");
     }
-    if (mag_.length() >= MAX_MAG_LENGTH) {
-      check_range();
-    }
+    check_range();
   }
 
   // 将大端二进制补码 limb 数组解释为有符号整数
@@ -2890,9 +2685,7 @@ struct bigint {
       mag_ = trusted_strip_leading_zero_limbs(val);
       signum_ = mag_.length() == 0 ? 0 : 1;
     }
-    if (mag_.length() >= MAX_MAG_LENGTH) {
-      check_range();
-    }
+    check_range();
   }
 
   // 接管大端二进制补码 limb 临时数组并解释为有符号整数
@@ -2915,9 +2708,7 @@ struct bigint {
       mag_ = trusted_strip_leading_zero_limbs(std::move(val));
       signum_ = mag_.length() == 0 ? 0 : 1;
     }
-    if (mag_.length() >= MAX_MAG_LENGTH) {
-      check_range();
-    }
+    check_range();
   }
 
   // 构造与 val 数值相等的 bigint
@@ -2969,9 +2760,7 @@ struct bigint {
       mag_ = strip_leading_zero_bytes(b, val, off, len);
       signum_ = mag_.length() == 0 ? 0 : 1;
     }
-    if (mag_.length() >= MAX_MAG_LENGTH) {
-      check_range();
-    }
+    check_range();
   }
 
   // 将完整 byte 数组解释为大端二进制补码整数
@@ -2996,9 +2785,7 @@ struct bigint {
       }
       signum_ = signum;
     }
-    if (mag_.length() >= MAX_MAG_LENGTH) {
-      check_range();
-    }
+    check_range();
   }
 
   // 将 signum 和完整大端 magnitude byte 数组组成的 sign-magnitude 表示转换为 bigint
@@ -3011,9 +2798,7 @@ struct bigint {
   bigint(const jarray<std::uint8_t>& magnitude, std::int32_t signum) {
     signum_ = magnitude.length() == 0 ? 0 : signum;
     mag_ = strip_leading_zero_bytes(magnitude, 0, magnitude.length());
-    if (mag_.length() >= MAX_MAG_LENGTH) {
-      check_range();
-    }
+    check_range();
   }
 
   // 使用 rnd 生成均匀分布在 [0, 2^num_bits) 的非负随机 bigint
@@ -3021,9 +2806,7 @@ struct bigint {
   bigint(std::int32_t num_bits, std::mt19937_64& rnd) {
     mag_ = random_magnitude(num_bits, rnd);
     signum_ = mag_.length() == 0 ? 0 : 1;
-    if (mag_.length() >= MAX_MAG_LENGTH) {
-      check_range();
-    }
+    check_range();
   }
 
   // 使用 rnd 随机生成 bit_length 恰好等于指定值的正 probable prime
@@ -3083,11 +2866,7 @@ struct bigint {
 
     const std::int32_t num_digits = len - cursor;
     signum_ = sign;
-    const std::uint64_t num_bits = ((std::uint64_t(num_digits) * bits_per_digit[radix]) >> 10) + 1;
-    if (num_bits + 31 >= (1ULL << 32)) {
-      report_overflow();
-    }
-    const std::int32_t num_words = static_cast<std::int32_t>(((num_bits + 31) >> 5));
+    const std::int32_t num_words = words_for_digits(num_digits, radix);
     jarray<std::uint32_t> magnitude(num_words);
 
     std::int32_t first_group_len = num_digits % digits_per_int[radix];
@@ -3105,9 +2884,7 @@ struct bigint {
     }
 
     mag_ = trusted_strip_leading_zero_limbs(std::move(magnitude));
-    if (mag_.length() >= MAX_MAG_LENGTH) {
-      check_range();
-    }
+    check_range();
   }
 
   // 将十进制字符串解析为 bigint,接受可选的单个前导正负号
@@ -3129,16 +2906,7 @@ struct bigint {
 
     const std::int32_t num_digits = len - cursor;
     signum_ = sign;
-    std::int32_t num_words = 0;
-    if (len < 10) {
-      num_words = 1;
-    } else {
-      const std::uint64_t num_bits = ((std::uint64_t(num_digits) * bits_per_digit[10]) >> 10) + 1;
-      if (num_bits + 31 >= (std::uint64_t{1} << 32)) {
-        report_overflow();
-      }
-      num_words = static_cast<std::int32_t>((num_bits + 31)) >> 5;
-    }
+    const std::int32_t num_words = len < 10 ? 1 : words_for_digits(num_digits, 10);
 
     jarray<std::uint32_t> magnitude(num_words);
     std::int32_t first_group_len = num_digits % digits_per_int[10];
@@ -3154,9 +2922,7 @@ struct bigint {
       destructive_mul_add(magnitude, int_radix[10], group_val);
     }
     mag_ = trusted_strip_leading_zero_limbs(std::move(magnitude));
-    if (mag_.length() >= MAX_MAG_LENGTH) {
-      check_range();
-    }
+    check_range();
   }
 
   // 返回与 val 数值相等的 bigint,小整数优先复用预构造常量
@@ -3289,7 +3055,7 @@ struct bigint {
     const std::uint32_t high_word = static_cast<std::uint32_t>((abs_val >> 32));
     if (high_word == 0) {
       if (len < 1) {
-        return -1;
+        return abs_val == 0 ? 0 : -1;
       }
       if (len > 1) {
         return 1;
@@ -3326,11 +3092,11 @@ struct bigint {
   // 返回由 signum_ 和 magnitude 计算的稳定哈希值
   // 算法与 Java BigInteger.hashCode() 一致
   std::int32_t hash_code() const {
-    std::int32_t hash = 0;
+    std::uint32_t hash = 0;
     for (std::int32_t i = 0; i < mag_.length(); ++i) {
-      hash = static_cast<std::int32_t>((31 * hash + mag_[i]));
+      hash = 31U * hash + mag_[i];
     }
-    return hash * signum_;
+    return static_cast<std::int32_t>(hash * static_cast<std::uint32_t>(signum_));
   }
 
   // 返回 abs(this)
@@ -3446,11 +3212,7 @@ struct bigint {
     }
 
     if (!is_recursion) {
-      if (static_cast<std::int64_t>((bit_length(mag_, mag_.length()))) +
-              static_cast<std::int64_t>((bit_length(val.mag_, val.mag_.length()))) >
-          32LL * MAX_MAG_LENGTH) {
-        report_overflow();
-      }
+      check_product_size(bit_length(mag_, mag_.length()), bit_length(val.mag_, val.mag_.length()));
     }
     return multiply_toom_cook3(*this, val);
   }
@@ -3694,9 +3456,7 @@ struct bigint {
     mutable_bigint a(mag_);
     mutable_bigint b(val.mag_);
     mutable_bigint r = a.divide_and_remainder_burnikel_ziegler(b, q);
-    const bigint q_bigint = q.is_zero() ? ZERO : from_mutable(std::move(q), signum_ * val.signum_);
-    const bigint r_bigint = r.is_zero() ? ZERO : from_mutable(std::move(r), signum_);
-    return {q_bigint, r_bigint};
+    return {from_mutable(std::move(q), signum_ * val.signum_), from_mutable(std::move(r), signum_)};
   }
 
   // 返回 abs(this) 除以单 limb 正整数 m 的余数
@@ -3943,19 +3703,21 @@ struct bigint {
       const bigint y1 = m2.mod_inverse(m1);
       const bigint y2 = m1.mod_inverse(m2);
 
-      if (m.mag_.length() < MAX_MAG_LENGTH / 2) {
-        result = a1.multiply(m2).multiply(y1).add(a2.multiply(m1).multiply(y2)).mod(m);
-      } else {
-        mutable_bigint t1;
-        a1.multiply(m2).to_mutable().multiply(y1.to_mutable(), t1);
-        mutable_bigint t2;
-        a2.multiply(m1).to_mutable().multiply(y2.to_mutable(), t2);
-        t1.add(t2);
-        mutable_bigint q;
-        result = from_mutable(t1.divide(m.to_mutable(), q), 1);
-      }
+      result = combine_residues(a1, m2, y1, a2, m1, y2, m);
     }
     return invert_result ? result.mod_inverse(m) : result;
+  }
+
+  // CRT 的两个乘积可能比模数多一倍的位数超出 bigint 范围时用工作区保存中间值
+  static bigint combine_residues(const bigint& a1, const bigint& m2, const bigint& y1, const bigint& a2,
+                                 const bigint& m1, const bigint& y2, const bigint& m) {
+    const auto t1 = a1.multiply(m2);
+    const auto t2 = a2.multiply(m1);
+    mutable_bigint lhs, rhs, quotient;
+    t1.to_mutable().multiply(y1.to_mutable(), lhs);
+    t2.to_mutable().multiply(y2.to_mutable(), rhs);
+    lhs.add(rhs);
+    return from_mutable(lhs.divide(m.to_mutable(), quotient), 1);
   }
 
   // 计算 this^y mod z,其中 z 必须为正奇数且 y 必须为正
@@ -3986,24 +3748,19 @@ struct bigint {
       return value_of(static_cast<std::int64_t>(result));
     }
 
-#if DECIMAL_DETAIL_HAS_FAST_DIV128
     // 双 limb 模数使用 128/64 位运算,避免小整数素性测试进入 Montgomery 路径
     if (z.mag_.length() == 2) {
       const std::uint64_t modulus = (static_cast<std::uint64_t>(z.mag_[0]) << 32) | z.mag_[1];
       auto reduce = [modulus](const jarray<std::uint32_t>& magnitude) {
         std::uint64_t remainder = 0;
         for (std::int32_t i = 0; i < magnitude.length(); ++i) {
-          const std::uint64_t high = remainder >> 32;
-          const std::uint64_t low = (remainder << 32) | magnitude[i];
-          decimal_detail::divide_128_by_64(high, low, modulus, &remainder);
+          const __uint128_t value = (static_cast<__uint128_t>(remainder) << 32) | magnitude[i];
+          remainder = static_cast<std::uint64_t>(value % modulus);
         }
         return remainder;
       };
       auto multiply_mod = [modulus](std::uint64_t lhs, std::uint64_t rhs) {
-        const decimal_detail::uint128_words product = decimal_detail::multiply_64x64(lhs, rhs);
-        std::uint64_t remainder = 0;
-        decimal_detail::divide_128_by_64(product.high, product.low, modulus, &remainder);
-        return remainder;
+        return static_cast<std::uint64_t>(static_cast<__uint128_t>(lhs) * rhs % modulus);
       };
 
       std::uint64_t result = 1 % modulus;
@@ -4024,7 +3781,6 @@ struct bigint {
       return bigint(
           1, jarray<std::uint32_t>{static_cast<std::uint32_t>(result >> 32), static_cast<std::uint32_t>(result)});
     }
-#endif
 
     jarray<std::uint32_t> base = mag_.clone();
     const jarray<std::uint32_t>& exp = y.mag_;
@@ -4164,7 +3920,10 @@ struct bigint {
   // 返回 this^exponent mod 2^p
   // 调用方保证 exponent 非负且 p 为正
   bigint mod_pow2(const bigint& exponent, std::int32_t p) const {
-    if (p > 0 && p <= 64 && exponent.signum_ != 0) {
+    if (p <= 0) {
+      throw std::invalid_argument("modulus bit count must be positive");
+    }
+    if (p <= 64 && exponent.signum_ != 0) {
       std::uint64_t base = mag_.length() == 0 ? 0 : mag_[mag_.length() - 1];
       if (mag_.length() > 1) {
         base |= static_cast<std::uint64_t>(mag_[mag_.length() - 2]) << 32;
@@ -4466,19 +4225,10 @@ struct bigint {
     if (bc == -1) {
       bc = 0;
       for (std::int32_t i = 0; i < mag_.length(); ++i) {
-        bc += decimal_detail::population_count(mag_[i]);
+        bc += __builtin_popcount(mag_[i]);
       }
       if (signum_ < 0) {
-        std::int32_t mag_trailing_zero_count = 0;
-        std::int32_t j = mag_.length() - 1;
-        while (j >= 0 && mag_[j] == 0) {
-          mag_trailing_zero_count += 32;
-          --j;
-        }
-        if (j >= 0) {
-          mag_trailing_zero_count += mutable_bigint::number_of_trailing_zeros(mag_[j]);
-        }
-        bc += mag_trailing_zero_count - 1;
+        bc += get_lowest_set_bit() - 1;
       }
       bit_count_plus_one_ = bc + 1;
     }
@@ -4681,15 +4431,11 @@ struct bigint {
   // 计算 Lucas probable-prime 测试所需的序列项
   // z 为判别式,k 为序列下标,n 为正模数
   static bigint lucas_lehmer_sequence(std::int32_t z, const bigint& k, const bigint& n) {
-#if DECIMAL_DETAIL_HAS_FAST_DIV128
     if (n.mag_.length() <= 2) {
       const std::uint64_t modulus =
           n.mag_.length() == 1 ? n.mag_[0] : (static_cast<std::uint64_t>(n.mag_[0]) << 32) | n.mag_[1];
       auto multiply_mod = [modulus](std::uint64_t lhs, std::uint64_t rhs) {
-        const decimal_detail::uint128_words product = decimal_detail::multiply_64x64(lhs, rhs);
-        std::uint64_t remainder = 0;
-        decimal_detail::divide_128_by_64(product.high, product.low, modulus, &remainder);
-        return remainder;
+        return static_cast<std::uint64_t>(static_cast<__uint128_t>(lhs) * rhs % modulus);
       };
       auto add_mod = [modulus](std::uint64_t lhs, std::uint64_t rhs) {
         return lhs >= modulus - rhs ? lhs - (modulus - rhs) : lhs + rhs;
@@ -4733,8 +4479,8 @@ struct bigint {
       }
       return from_unsigned(u);
     }
-#endif
 
+    // 奇数余数加上奇模数再减半，保持结果在 [0, n) 内
     const bigint d = value_of(z);
     bigint u = ONE;
     bigint v = ONE;
@@ -4744,7 +4490,7 @@ struct bigint {
 
       bigint v2 = v.square().add(d.multiply(u.square())).mod(n);
       if (v2.test_bit(0)) {
-        v2 = v2.subtract(n);
+        v2 = v2.add(n);
       }
       v2 = v2.shift_right(1);
 
@@ -4753,12 +4499,12 @@ struct bigint {
       if (k.test_bit(i)) {
         u2 = u.add(v).mod(n);
         if (u2.test_bit(0)) {
-          u2 = u2.subtract(n);
+          u2 = u2.add(n);
         }
         u2 = u2.shift_right(1);
         v2 = v.add(d.multiply(u)).mod(n);
         if (v2.test_bit(0)) {
-          v2 = v2.subtract(n);
+          v2 = v2.add(n);
         }
         v2 = v2.shift_right(1);
 
@@ -4831,7 +4577,7 @@ struct bigint {
     if (num_bits < 0) {
       throw std::invalid_argument("num bits must be non-negative");
     }
-    const std::int32_t length = (num_bits + 31) / 32;
+    const std::int32_t length = (static_cast<std::uint32_t>(num_bits) + 31U) / 32;
     jarray<std::uint32_t> magnitude(length);
     for (std::int32_t i = 0; i < length;) {
       const std::uint64_t random_word = rnd();
@@ -4841,7 +4587,7 @@ struct bigint {
       }
     }
     if (length > 0) {
-      const std::int32_t excess_bits = 32 * length - num_bits;
+      const std::int32_t excess_bits = 32U * length - num_bits;
       magnitude[0] &= UINT32_MAX >> excess_bits;
     }
     return trusted_strip_leading_zero_limbs(std::move(magnitude));
@@ -4916,31 +4662,20 @@ struct bigint {
 
     const std::uint64_t divisor = long_radix_magnitude(radix);
     std::int32_t num_groups = 0;
-#if DECIMAL_DETAIL_HAS_FAST_DIV128
     jarray<std::uint32_t> magnitude = mag_.clone();
     std::int32_t offset = 0;
     while (offset < magnitude.length()) {
       std::uint64_t remainder = 0;
       for (std::int32_t i = offset; i < magnitude.length(); ++i) {
-        const std::uint64_t high = remainder >> 32;
-        const std::uint64_t low = (remainder << 32) | magnitude[i];
-        magnitude[i] = static_cast<std::uint32_t>(decimal_detail::divide_128_by_64(high, low, divisor, &remainder));
+        const __uint128_t value = (static_cast<__uint128_t>(remainder) << 32) | magnitude[i];
+        magnitude[i] = static_cast<std::uint32_t>(value / divisor);
+        remainder = static_cast<std::uint64_t>(value % divisor);
       }
       digit_groups[num_groups++] = remainder;
       while (offset < magnitude.length() && magnitude[offset] == 0) {
         ++offset;
       }
     }
-#else
-    mutable_bigint tmp(mag_);
-    mutable_bigint quotient;
-    mutable_bigint remainder;
-    while (!tmp.is_zero()) {
-      digit_groups[num_groups++] = tmp.divide(divisor, quotient, remainder);
-      std::swap(tmp, quotient);
-      quotient.reset();
-    }
-#endif
 
     std::string s = uint64_to_string(digit_groups[num_groups - 1], radix);
     pad_with_zeros(buf, digits - (static_cast<std::int32_t>((s.size())) + (num_groups - 1) * digits_per_long[radix]));
@@ -5353,12 +5088,29 @@ struct bigint {
     }
   }
 
-  // 检查当前 magnitude 是否超过 bigint 支持的最大 bit 长度
-  // 超出范围时通过 report_overflow() 抛出异常
-  void check_range() const {
-    if (mag_.length() > MAX_MAG_LENGTH || (mag_.length() == MAX_MAG_LENGTH && (mag_[0] & 0x80000000U) != 0)) {
+  // 先在 64 位空间估算解析所需的 limb 数,再分配数组
+  static std::int32_t words_for_digits(std::int32_t digits, std::int32_t radix) {
+    const std::uint64_t bits = ((std::uint64_t(digits) * bits_per_digit[radix]) >> 10) + 1;
+    if (bits + 31 > UINT32_MAX) {
       report_overflow();
     }
+    return static_cast<std::int32_t>((bits + 31) / 32);
+  }
+
+  static void check_product_size(std::int32_t x_bits, std::int32_t y_bits) {
+    if (static_cast<std::int64_t>(x_bits) + y_bits > 32LL * MAX_MAG_LENGTH) {
+      report_overflow();
+    }
+  }
+
+  static void check_magnitude_size(std::int32_t length, std::uint32_t high) {
+    if (length > MAX_MAG_LENGTH || (length == MAX_MAG_LENGTH && (high & 0x80000000U) != 0)) {
+      report_overflow();
+    }
+  }
+
+  void check_range() const {
+    check_magnitude_size(mag_.length(), mag_.empty() ? 0 : mag_[0]);
   }
 
   // 抛出表示 bigint 超出支持范围的 std::runtime_error
@@ -5536,7 +5288,8 @@ struct bigint {
       result[i++] = (b0 << 24) | ((b1 & 0xffU) << 16) | ((b2 & 0xffU) << 8) | (b3 & 0xffU);
     }
 
-    while (--i >= 0 && result[i] == 0) {
+    // 负数的补码至少包含一个非零 limb
+    while (result[--i] == 0) {
     }
     result[i] = std::uint32_t(0U - result[i]);
     while (--i >= 0) {
@@ -5594,7 +5347,7 @@ struct bigint {
   // 将非负 magnitude x 乘以单 limb y,并使用 sign 构造结果
   // y == 0 时返回 ZERO
   static bigint multiply_by_int(const jarray<std::uint32_t>& x, std::uint32_t y, std::int32_t sign) {
-    if (decimal_detail::population_count(y) == 1) {
+    if (__builtin_popcount(y) == 1) {
       return bigint(sign, shift_left_mag(x, mutable_bigint::number_of_trailing_zeros(y)));
     }
 
@@ -5785,9 +5538,8 @@ struct bigint {
     }
 
     if (!is_recursion) {
-      if (bit_length(mag_, mag_.length()) > 16LL * MAX_MAG_LENGTH) {
-        report_overflow();
-      }
+      const auto bits = bit_length(mag_, mag_.length());
+      check_product_size(bits, bits);
     }
     return square_toom_cook3();
   }
@@ -6504,12 +6256,12 @@ struct bit_sieve {
     std::int32_t next_index = 1;
     std::int32_t next_prime = 3;
 
-    // 寻找素数并从筛中删除它们的倍数
-    do {
-      sieve_single(length_, next_index + next_prime, next_prime);
+    // 下标 i 代表 2*i+1小于 p*p 的合数已被更小的素数标记
+    while (next_prime * next_prime < 2 * length_) {
+      sieve_single(length_, (next_prime * next_prime - 1) / 2, next_prime);
       next_index = sieve_search(length_, next_index + 1);
       next_prime = 2 * next_index + 1;
-    } while ((next_index > 0) && (next_prime < length_));
+    }
   }
 
   // 构造从偶数 base 之后开始、包含 search_len 个奇数候选的搜索筛
@@ -6566,17 +6318,11 @@ struct bit_sieve {
   // 返回 [start, limit) 中第一个未设置 bit 的下标
   // 范围内不存在候选或 start >= limit 时返回 -1
   std::int32_t sieve_search(std::int32_t limit, std::int32_t start) const {
-    if (start >= limit) {
-      return -1;
-    }
-
-    std::int32_t index = start;
-    do {
+    for (std::int32_t index = start; index < limit; ++index) {
       if (!get(index)) {
         return index;
       }
-      ++index;
-    } while (index < limit - 1);
+    }
     return -1;
   }
 
@@ -6593,12 +6339,13 @@ struct bit_sieve {
   // 找到候选时写入 out 并返回 true,遍历完整个筛仍未找到时返回 false
   bool retrieve(bigint& out, const bigint& init_value, std::int32_t certainty,
                 std::mt19937_64* random = nullptr) const {
-    std::int32_t offset = 1;
+    std::int64_t offset = 1;
     for (std::int32_t i = 0; i < bits_.length(); ++i) {
       std::uint64_t next_long = ~bits_[i];
-      for (std::int32_t j = 0; j < 64; ++j) {
+      const auto count = (std::min)(std::int32_t{64}, length_ - i * 64);
+      for (std::int32_t j = 0; j < count; ++j) {
         if ((next_long & 1U) == 1U) {
-          bigint candidate = init_value.add(static_cast<std::int64_t>(offset));
+          bigint candidate = init_value.add(offset);
           if (candidate.prime_to_certainty(certainty, random)) {
             out = std::move(candidate);
             return true;
@@ -6609,6 +6356,18 @@ struct bit_sieve {
       }
     }
     return false;
+  }
+
+  // 从偶数 base 向上分段筛选跨过位数边界时由调用方决定是否重新抽样
+  static bigint next(bigint base, std::int32_t window, std::int32_t certainty, std::mt19937_64* rnd = nullptr) {
+    if (window <= 0) {
+      throw std::invalid_argument("empty prime search window");
+    }
+    bigint candidate;
+    while (!bit_sieve(base, window).retrieve(candidate, base, certainty, rnd)) {
+      base = base.add(2LL * window);
+    }
+    return candidate;
   }
 
   // 返回进程内惰性构造的共享小筛
@@ -6666,24 +6425,15 @@ inline bigint bigint::small_prime(std::int32_t bit_length, std::int32_t certaint
 // 搜索 bit_length 较大的随机 probable prime
 // 使用 bit_sieve 批量排除合数后对剩余候选执行概率素性测试
 inline bigint bigint::large_prime(std::int32_t bit_length, std::int32_t certainty, std::mt19937_64& rnd) {
-  bigint p = random_bigint(bit_length, rnd).set_bit(bit_length - 1);
-  p.mag_[p.mag_.length() - 1] &= 0xfffffffeU;
-
-  const std::int32_t search_len = get_prime_search_len(bit_length);
-  bit_sieve search_sieve(p, search_len);
-  bigint candidate;
-  bool found = search_sieve.retrieve(candidate, p, certainty, &rnd);
-
-  while (!found || candidate.bit_length() != bit_length) {
-    p = p.add(2LL * search_len);
-    if (p.bit_length() != bit_length) {
-      p = random_bigint(bit_length, rnd).set_bit(bit_length - 1);
+  const auto window = get_prime_search_len(bit_length);
+  for (;;) {
+    bigint base = random_bigint(bit_length, rnd).set_bit(bit_length - 1);
+    base.mag_[base.mag_.length() - 1] &= 0xfffffffeU;
+    auto candidate = bit_sieve::next(std::move(base), window, certainty, &rnd);
+    if (candidate.bit_length() == bit_length) {
+      return candidate;
     }
-    p.mag_[p.mag_.length() - 1] &= 0xfffffffeU;
-    search_sieve = bit_sieve(p, search_len);
-    found = search_sieve.retrieve(candidate, p, certainty, &rnd);
   }
-  return candidate;
 }
 
 // 返回 next_probable_prime() 对指定 bit_length 使用的筛选区间长度
@@ -6742,14 +6492,7 @@ inline bigint bigint::next_probable_prime() const {
   }
 
   const std::int32_t search_len = get_prime_search_len(result.bit_length());
-  while (true) {
-    bit_sieve search_sieve(result, search_len);
-    bigint candidate;
-    if (search_sieve.retrieve(candidate, result, DEFAULT_PRIME_CERTAINTY)) {
-      return candidate;
-    }
-    result = result.add(2LL * search_len);
-  }
+  return bit_sieve::next(std::move(result), search_len, DEFAULT_PRIME_CERTAINTY);
 }
 
 // decimal
@@ -6825,32 +6568,15 @@ struct decimal {
       1000000000000000000LL  // 18 / 10^18
   };
 
-  // Knuth 128/64 除法基数
-  static constexpr std::int64_t DIV_NUM_BASE = (1LL << 32);
-
-  // 128 位十进制幂表, 用于 precision(hi, lo)
-  static constexpr std::int64_t LONGLONG_TEN_POWERS_TABLE[20][2] = {
-      {0LL, static_cast<std::int64_t>(0x8AC7230489E80000ULL)},                   // 10^19
-      {0x5LL, static_cast<std::int64_t>(0x6bc75e2d63100000ULL)},                 // 10^20
-      {0x36LL, static_cast<std::int64_t>(0x35c9adc5dea00000ULL)},                // 10^21
-      {0x21eLL, static_cast<std::int64_t>(0x19e0c9bab2400000ULL)},               // 10^22
-      {0x152dLL, static_cast<std::int64_t>(0x02c7e14af6800000ULL)},              // 10^23
-      {0xd3c2LL, static_cast<std::int64_t>(0x1bcecceda1000000ULL)},              // 10^24
-      {0x84595LL, static_cast<std::int64_t>(0x161401484a000000ULL)},             // 10^25
-      {0x52b7d2LL, static_cast<std::int64_t>(0xdcc80cd2e4000000ULL)},            // 10^26
-      {0x33b2e3cLL, static_cast<std::int64_t>(0x9fd0803ce8000000ULL)},           // 10^27
-      {0x204fce5eLL, static_cast<std::int64_t>(0x3e25026110000000ULL)},          // 10^28
-      {0x1431e0faeLL, static_cast<std::int64_t>(0x6d7217caa0000000ULL)},         // 10^29
-      {0xc9f2c9cd0LL, static_cast<std::int64_t>(0x4674edea40000000ULL)},         // 10^30
-      {0x7e37be2022LL, static_cast<std::int64_t>(0xc0914b2680000000ULL)},        // 10^31
-      {0x4ee2d6d415bLL, static_cast<std::int64_t>(0x85acef8100000000ULL)},       // 10^32
-      {0x314dc6448d93LL, static_cast<std::int64_t>(0x38c15b0a00000000ULL)},      // 10^33
-      {0x1ed09bead87c0LL, static_cast<std::int64_t>(0x378d8e6400000000ULL)},     // 10^34
-      {0x13426172c74d82LL, static_cast<std::int64_t>(0x2b878fe800000000ULL)},    // 10^35
-      {0xc097ce7bc90715LL, static_cast<std::int64_t>(0xb34b9f1000000000ULL)},    // 10^36
-      {0x785ee10d5da46d9LL, static_cast<std::int64_t>(0x00f436a000000000ULL)},   // 10^37
-      {0x4b3b4ca85a86c47aLL, static_cast<std::int64_t>(0x098a224000000000ULL)},  // 10^38
-  };
+  // 10^19 到 10^38，供 128 位乘积计算十进制位数
+  static constexpr auto WIDE_TEN_POWERS = [] {
+    std::array<__uint128_t, 20> powers{};
+    powers[0] = UINT64_C(10000000000000000000);
+    for (std::size_t i = 1; i < powers.size(); ++i) {
+      powers[i] = powers[i - 1] * 10;
+    }
+    return powers;
+  }();
 
   // long 与 10 的幂相乘时的溢出阈值表
   static constexpr std::int64_t THRESHOLDS_TABLE[19] = {
@@ -7176,13 +6902,11 @@ struct decimal {
     }
     std::int32_t scl = 0;
     bigint rb{};
-    std::int64_t compact_val = sign * significand;
-    if (exponent == 0) {
-      rb = (compact_val == INFLATED) ? bigint::value_of(INFLATED) : bigint{};
-    } else if (exponent < 0) {
+    std::int64_t compact_val = sign * significand;  // 最多 53 位,可以直接存入 compact
+    if (exponent < 0) {
       rb = bigint::value_of(5).pow(-exponent).multiply(compact_val);
       scl = -exponent;
-    } else {
+    } else if (exponent > 0) {
       rb = bigint::TWO.pow(exponent).multiply(compact_val);
     }
     if (exponent != 0) {
@@ -7325,7 +7049,7 @@ struct decimal {
   }
 
   // 构造与 64 位有符号整数 val 相等的 decimal,随后按 mc 舍入
-  // val == INFLATED 时先使用 bigint 路径再尝试压缩
+  // INT64_MIN 舍去至少一位后一定能转回 compact
   decimal(std::int64_t val, const math_context& mc) : decimal() {
     std::int32_t mcp = mc.precision();
     round_mode mode = mc.get_rounding_mode();
@@ -7336,15 +7060,10 @@ struct decimal {
       if (val == INFLATED) {
         prec = 19;
         std::int32_t drop = prec - mcp;
-        while (drop > 0) {
-          scl = check_scale_non_zero(static_cast<std::int64_t>(scl) - drop);
+        if (drop > 0) {
+          scl = -drop;
           rb = divide_and_round_by_10pow(rb, drop, mode);
           val = compact_val_for(rb);
-          if (val != INFLATED) {
-            break;
-          }
-          prec = big_digit_length(rb);
-          drop = prec - mcp;
         }
       }
       if (val != INFLATED) {
@@ -7399,16 +7118,6 @@ struct decimal {
     return (x < y) ? -1 : ((x == y) ? 0 : 1);
   }
 
-  // 按无符号 64 位数值比较 one 和 two,one > two 时返回 true
-  static bool unsigned_long_compare(std::uint64_t one, std::uint64_t two) {
-    return one > two;
-  }
-
-  // 按无符号 64 位数值返回 a >= b
-  static bool unsigned_long_compare_eq(std::uint64_t one, std::uint64_t two) {
-    return one >= two;
-  }
-
   // 将 bigint val 精确压缩为 std::int64_t unscaled value
   // val 无法表示或数值恰好等于 INFLATED 哨兵时返回 INFLATED
   static std::int64_t compact_val_for(const bigint& b) {
@@ -7431,7 +7140,7 @@ struct decimal {
   // 返回 x + y 的 compact 结果,发生 std::int64_t 溢出时返回 INFLATED
   static std::int64_t add_64(std::int64_t xs, std::int64_t ys) {
     std::int64_t sum = 0;
-    if (decimal_detail::add_overflow(xs, ys, &sum)) {
+    if (__builtin_add_overflow(xs, ys, &sum)) {
       return INFLATED;
     }
     return sum;
@@ -7440,7 +7149,7 @@ struct decimal {
   // 返回 x * y 的 compact 结果,发生 std::int64_t 溢出时返回 INFLATED
   static std::int64_t multiply_64(std::int64_t x, std::int64_t y) {
     std::int64_t product = 0;
-    if (decimal_detail::multiply_overflow(x, y, &product)) {
+    if (__builtin_mul_overflow(x, y, &product)) {
       return INFLATED;
     }
     return product;
@@ -7454,59 +7163,27 @@ struct decimal {
     }
     const std::int64_t* tab = LONG_TEN_POWERS_TABLE;
     const std::int64_t* bounds = THRESHOLDS_TABLE;
-    if (n < 19 && n < 19) {
+    if (n < 19) {
       std::int64_t tenpower = tab[n];
       if (val == 1) {
         return tenpower;
       }
-      if ((val < 0 ? -val : val) <= bounds[n]) {
+      if (decimal_detail::unsigned_magnitude(val) <= static_cast<std::uint64_t>(bounds[n])) {
         return val * tenpower;
       }
     }
     return INFLATED;
   }
 
-  // 将无符号高 32 位 hi 和低 32 位 lo 组合为一个 64 位 bit 模式
-  static std::int64_t make_64(std::int64_t hi, std::int64_t lo) {
-    return (hi << 32) | (lo & 0xffffffffULL);
-  }
-
-  // 从无符号 128 位工作值 (hi, lo) 减去 x * y
-  // 返回更新后的 128 位高低部分,用于 compact 128/64 Knuth 除法
-  static std::int64_t mulsub(std::int64_t u1, std::int64_t u0, std::int64_t v1, std::int64_t v0, std::int64_t q0) {
-    std::int64_t tmp = u0 - q0 * v0;
-    return make_64(u1 + (tmp >> 32) - q0 * v1, tmp & 0xffffffffLL);
-  }
-
-  // 按无符号 128 位数值比较 (hi0, lo0) 与 (hi1, lo1)
-  // 前者较小时返回 true
-  static bool long_long_compare_magnitude(std::int64_t hi0, std::int64_t lo0, std::int64_t hi1, std::int64_t lo1) {
-    if (hi0 != hi1) {
-      return hi0 < hi1;
+  // 返回无符号 128 位值的十进制位数，零返回 1
+  static std::int32_t precision_128(__uint128_t value) {
+    if (value <= INT64_MAX) {
+      return long_digit_length(static_cast<std::int64_t>(value));
     }
-    return static_cast<std::uint64_t>((static_cast<std::uint64_t>((lo0)) + static_cast<std::uint64_t>(INT64_MIN))) <
-           static_cast<std::uint64_t>((static_cast<std::uint64_t>((lo1)) + static_cast<std::uint64_t>(INT64_MIN)));
-  }
-
-  // 返回无符号 128 位值 (hi, lo) 的十进制位数,零返回 1
-  static std::int32_t precision_128(std::int64_t hi, std::int64_t lo) {
-    if (hi == 0) {
-      if (lo >= 0) {
-        return long_digit_length(lo);
-      }
-      return unsigned_long_compare_eq(static_cast<std::uint64_t>((lo)),
-                                      static_cast<std::uint64_t>((LONGLONG_TEN_POWERS_TABLE[0][1])))
-                 ? 20
-                 : 19;
-    }
-    const std::int32_t r = static_cast<std::int32_t>(
-        (((128 - decimal_detail::count_leading_zeros(static_cast<std::uint64_t>((hi))) + 1) * 1233) >> 12));
-    const std::int32_t idx = r - 19;
-    if (idx >= 20 ||
-        long_long_compare_magnitude(hi, lo, LONGLONG_TEN_POWERS_TABLE[idx][0], LONGLONG_TEN_POWERS_TABLE[idx][1])) {
-      return r;
-    }
-    return r + 1;
+    const auto high = static_cast<std::uint64_t>(value >> 64);
+    const int bits = 128 - decimal_detail::count_leading_zeros(high);
+    const int digits = ((bits + 1) * 1233) >> 12;
+    return value < WIDE_TEN_POWERS[digits - 19] ? digits : digits + 1;
   }
 
   // 返回 bigint b 绝对值的十进制位数,零返回 1
@@ -7985,6 +7662,24 @@ struct decimal {
     return result;
   }
 
+  // 最后一个字符留给 strtod 所需的终止符
+  static std::string_view scientific_chars(char* begin, char* end, double value, int precision = -1) {
+    assert(end > begin);
+    const auto fmt = std::chars_format::scientific;
+    const auto result = precision < 0 ? std::to_chars(begin, end - 1, value, fmt)
+                                      : std::to_chars(begin, end - 1, value, fmt, precision);
+    if (result.ec != std::errc{}) {
+      throw std::runtime_error("failed to format double");
+    }
+    *result.ptr = '\0';
+    return {begin, static_cast<std::size_t>(result.ptr - begin)};
+  }
+
+  static std::string format_double_candidate(double value, std::string_view shortest, const char* candidate) {
+    return normalize_shortest_double(double_string_roundtrip(candidate, value) ? std::string_view(candidate)
+                                                                               : shortest);
+  }
+
   // 返回能够经 std::strtod 无损还原 val 的最短规范十进制字符串
   // NaN 和 infinity 被拒绝,科学计数法使用大写 E
   static std::string double_to_format_string(double val) {
@@ -7996,34 +7691,12 @@ struct decimal {
     }
 
     char buf[64];
-    const std::to_chars_result chars = std::to_chars(buf, buf + sizeof(buf), val, std::chars_format::scientific);
-    if (chars.ec != std::errc{}) {
-      throw std::runtime_error("failed to format double");
-    }
-    *chars.ptr = '\0';
-    const std::string_view shortest(buf, static_cast<std::size_t>(chars.ptr - buf));
-    std::size_t significant_digits = 0;
-    for (const char digit : shortest.substr(0, shortest.find_first_of("eE"))) {
-      if (digit >= '1' && digit <= '9') {
-        ++significant_digits;
-      } else if (digit == '0' && significant_digits != 0) {
-        ++significant_digits;
-      }
-    }
-
-    // 最短结果只有一位有效数字时同时比较两位候选
-    // 例如最小非零 double 使用 4.9E-324,而不是一般 shortest 模式给出的 5.0E-324
-    if (significant_digits == 1) {
-      char two_digit_buf[64];
-      const std::to_chars_result two_digit =
-          std::to_chars(two_digit_buf, two_digit_buf + sizeof(two_digit_buf), val, std::chars_format::scientific, 1);
-      if (two_digit.ec == std::errc{}) {
-        *two_digit.ptr = '\0';
-      }
-      if (two_digit.ec == std::errc{} && double_string_roundtrip(two_digit_buf, val)) {
-        return normalize_shortest_double(
-            std::string_view(two_digit_buf, static_cast<std::size_t>(two_digit.ptr - two_digit_buf)));
-      }
+    const auto shortest = scientific_chars(buf, buf + sizeof(buf), val);
+    // 科学计数法下只有一位有效数字时没有小数点两位候选可保留最小非零值的 4.9E-324
+    if (shortest.find('.') == std::string_view::npos) {
+      char candidate[64];
+      scientific_chars(candidate, candidate + sizeof(candidate), val, 1);
+      return format_double_candidate(val, shortest, candidate);
     }
     return normalize_shortest_double(shortest);
   }
@@ -8049,7 +7722,7 @@ struct decimal {
       std::int64_t ns = static_cast<std::int64_t>(sc) - 1;
       std::int32_t as = static_cast<std::int32_t>(ns);
       if (static_cast<std::int64_t>(as) != ns) {
-        throw std::runtime_error(as > 0 ? "underflow" : "overflow");
+        throw std::runtime_error("underflow");
       }
       sc = as;
     }
@@ -8073,7 +7746,7 @@ struct decimal {
       std::int64_t ns = static_cast<std::int64_t>(cs) - 1;
       std::int32_t as = static_cast<std::int32_t>(ns);
       if (static_cast<std::int64_t>(as) != ns) {
-        throw std::runtime_error(as > 0 ? "underflow" : "overflow");
+        throw std::runtime_error("underflow");
       }
       cs = as;
     }
@@ -8153,39 +7826,33 @@ struct decimal {
   // 解析 e 或 E 后带可选正负号的十进制指数
   // 格式非法、缺少指数数字或指数溢出时抛出 std::runtime_error
   static std::int64_t parse_exp(const char* in, std::int32_t offset, std::int32_t len) {
-    std::int64_t exp = 0;
-    offset++;
-    char c = in[offset];
-    len--;
-    bool negexp = (c == '-');
-    if (negexp || c == '+') {
-      offset++;
-      c = in[offset];
-      len--;
-    }
-    if (len <= 0) {
+    if (len <= 1) {
       throw std::runtime_error("no exponent digits");
     }
-    while (len > 10 && (c == '0')) {
-      offset++;
-      c = in[offset];
-      len--;
+    ++offset;
+    --len;
+    const bool negexp = in[offset] == '-';
+    if (negexp || in[offset] == '+') {
+      ++offset;
+      --len;
+      if (len == 0) {
+        throw std::runtime_error("no exponent digits");
+      }
+    }
+    while (len > 10 && in[offset] == '0') {
+      ++offset;
+      --len;
     }
     if (len > 10) {
       throw std::runtime_error("too many nonzero exponent digits");
     }
-    for (;; len--) {
-      std::int32_t v;
-      if (c >= '0' && c <= '9')
-        v = c - '0';
-      else
+    std::int64_t exp = 0;
+    for (std::int32_t i = 0; i < len; ++i) {
+      const char c = in[offset + i];
+      if (c < '0' || c > '9') {
         throw std::runtime_error("not a digit");
-      exp = exp * 10 + v;
-      if (len == 1) {
-        break;
       }
-      offset++;
-      c = in[offset];
+      exp = exp * 10 + (c - '0');
     }
     return negexp ? -exp : exp;
   }
@@ -8444,7 +8111,7 @@ struct decimal {
   static decimal add_mixed(std::int64_t xs, std::int32_t scale1, const bigint& snd_in, std::int32_t scale2) {
     std::int32_t rscale = scale1;
     std::int64_t sdiff = static_cast<std::int64_t>((rscale)) - scale2;
-    bool same_sign = ((xs > 0) == (snd_in.signum_ > 0)) || (xs == 0 && snd_in.signum_ == 0);
+    const bool same_sign = (xs > 0) == (snd_in.signum_ > 0);
     bigint sum;
     if (sdiff < 0) {
       std::int32_t raise = check_scale(xs, -sdiff);
@@ -8510,133 +8177,55 @@ struct decimal {
   }
 
   // 将无符号 128 位 dividend 除以无符号 64 位 divisor 并按 rounding_mode 舍入
-  // qsign 指定结果符号,商无法表示为 compact std::int64_t 时返回 std::nullopt
-  static std::optional<decimal> try_divide_and_round_128(std::int64_t dividend_hi, std::int64_t dividend_lo,
-                                                         std::int64_t divisor, std::int32_t sign, std::int32_t scale,
-                                                         round_mode rounding_mode, std::int32_t preferred_scale) {
-    if (dividend_hi >= divisor) {
+  // 商的绝对值超出 64 位时返回 std::nullopt舍入进位可能需要额外一位
+  static std::optional<decimal> try_divide_and_round_128(__uint128_t dividend, std::int64_t divisor, std::int32_t sign,
+                                                         std::int32_t scale, round_mode rounding_mode,
+                                                         std::int32_t preferred_scale) {
+    if ((dividend >> 64) >= static_cast<std::uint64_t>(divisor)) {
       return std::nullopt;
     }
-
-    const std::int32_t shift = decimal_detail::count_leading_zeros(static_cast<std::uint64_t>((divisor)));
-    divisor <<= shift;
-
-    const std::int64_t v1 = static_cast<std::uint64_t>((divisor)) >> 32;
-    const std::int64_t v0 = divisor & 0xffffffffLL;
-
-    std::int64_t tmp = dividend_lo << shift;
-    std::int64_t u1 = static_cast<std::uint64_t>((tmp)) >> 32;
-    std::int64_t u0 = tmp & 0xffffffffLL;
-
-    tmp = (dividend_hi << shift) | (static_cast<std::uint64_t>((dividend_lo)) >> (64 - shift));
-    std::int64_t u2 = tmp & 0xffffffffLL;
-    std::int64_t q1;
-    std::int64_t r_tmp;
-    if (v1 == 1) {
-      q1 = tmp;
-      r_tmp = 0;
-    } else if (tmp >= 0) {
-      q1 = tmp / v1;
-      r_tmp = tmp - q1 * v1;
-    } else {
-      auto rq = div_rem_negative_long(tmp, v1);
-      q1 = rq.second;
-      r_tmp = rq.first;
-    }
-
-    while (q1 >= DIV_NUM_BASE || unsigned_long_compare(static_cast<std::uint64_t>((q1 * v0)),
-                                                       static_cast<std::uint64_t>((make_64(r_tmp, u1))))) {
-      q1--;
-      r_tmp += v1;
-      if (r_tmp >= DIV_NUM_BASE) {
-        break;
-      }
-    }
-
-    tmp = mulsub(u2, u1, v1, v0, q1);
-    u1 = tmp & 0xffffffffLL;
-    std::int64_t q0;
-    if (v1 == 1) {
-      q0 = tmp;
-      r_tmp = 0;
-    } else if (tmp >= 0) {
-      q0 = tmp / v1;
-      r_tmp = tmp - q0 * v1;
-    } else {
-      auto rq = div_rem_negative_long(tmp, v1);
-      q0 = rq.second;
-      r_tmp = rq.first;
-    }
-
-    while (q0 >= DIV_NUM_BASE || unsigned_long_compare(static_cast<std::uint64_t>((q0 * v0)),
-                                                       static_cast<std::uint64_t>((make_64(r_tmp, u0))))) {
-      q0--;
-      r_tmp += v1;
-      if (r_tmp >= DIV_NUM_BASE) {
-        break;
-      }
-    }
-
-    if (static_cast<std::int32_t>((q1)) < 0) {
-      jarray<std::uint32_t> mag(2);
-      mag[0] = static_cast<std::uint32_t>((q1));
-      mag[1] = static_cast<std::uint32_t>((q0));
-      mutable_bigint mq(mag);
-      if (rounding_mode == round_mode::DOWN && scale == preferred_scale) {
-        return mq_to_decimal(mq, sign, scale);
-      }
-      std::int64_t r = static_cast<std::uint64_t>((mulsub(u1, u0, v1, v0, q0))) >> shift;
-      if (r != 0) {
-        // 使用无符号右移还原 divisor
-        if (need_increment(static_cast<std::int64_t>((static_cast<std::uint64_t>((divisor)) >> shift)), rounding_mode,
-                           sign, mq, r)) {
+    const auto quotient = static_cast<std::uint64_t>(dividend / divisor);
+    const auto remainder = static_cast<std::int64_t>(dividend % divisor);
+    // INT64_MAX 也走大整数路径，避免舍入时发生有符号溢出
+    if (quotient >= static_cast<std::uint64_t>(INT64_MAX)) {
+      mutable_bigint mq(
+          jarray<std::uint32_t>{static_cast<std::uint32_t>(quotient >> 32), static_cast<std::uint32_t>(quotient)});
+      if (remainder != 0) {
+        if (need_increment(divisor, rounding_mode, sign, mq, remainder)) {
           mq.add(mutable_bigint::ONE);
         }
-        return mq_to_decimal(mq, sign, scale);
-      }
-      if (preferred_scale != scale) {
-        mq.normalize();
-        bigint iv(sign, mq.to_int_array());
-        return create_and_strip_zeros_to_match_scale(iv, scale, preferred_scale);
+      } else if (preferred_scale != scale) {
+        return create_and_strip_zeros_to_match_scale(mq.to_bigint(sign), scale, preferred_scale);
       }
       return mq_to_decimal(mq, sign, scale);
     }
 
-    std::int64_t q = make_64(q1, q0);
-    q *= sign;
-
-    if (rounding_mode == round_mode::DOWN && scale == preferred_scale) {
-      return value_of(q, scale);
-    }
-
-    std::int64_t r = static_cast<std::uint64_t>((mulsub(u1, u0, v1, v0, q0))) >> shift;
-    if (r != 0) {
-      // 使用无符号右移还原 divisor,因为左移后高位可能置位
-      const bool increment = need_increment(static_cast<std::int64_t>((static_cast<std::uint64_t>((divisor)) >> shift)),
-                                            rounding_mode, sign, q, r);
-      return value_of(increment ? q + sign : q, scale);
-    }
-    if (preferred_scale != scale) {
+    std::int64_t q = static_cast<std::int64_t>(quotient) * sign;
+    if (remainder != 0) {
+      if (need_increment(divisor, rounding_mode, sign, q, remainder)) {
+        q += sign;
+      }
+    } else if (preferred_scale != scale) {
       return create_and_strip_zeros_to_match_scale(q, scale, preferred_scale);
     }
     return value_of(q, scale);
   }
 
-  // 将有符号 128 位 unscaled value 按 mc 舍入并使用 scale 构造 decimal
+  // 将 128 位绝对值和符号按 mc 舍入并使用 scale 构造 decimal
   // 结果无法保留在 compact 路径时返回 std::nullopt,由调用方回退到 bigint
-  static std::optional<decimal> do_round_128(std::int64_t hi, std::int64_t lo, std::int32_t sign, std::int32_t scale,
+  static std::optional<decimal> do_round_128(__uint128_t value, std::int32_t sign, std::int32_t scale,
                                              const math_context& mc) {
     const std::int32_t mcp = mc.precision();
     if (mcp <= 0) {
       return std::nullopt;
     }
-    const std::int32_t drop = precision_128(hi, lo) - mcp;
+    const std::int32_t drop = precision_128(value) - mcp;
     if (drop <= 0 || drop >= 19) {
       return std::nullopt;
     }
     scale = check_scale_non_zero(static_cast<std::int64_t>(scale) - drop);
     std::optional<decimal> res =
-        try_divide_and_round_128(hi, lo, LONG_TEN_POWERS_TABLE[drop], sign, scale, mc.get_rounding_mode(), scale);
+        try_divide_and_round_128(value, LONG_TEN_POWERS_TABLE[drop], sign, scale, mc.get_rounding_mode(), scale);
     if (!res.has_value()) {
       return std::nullopt;
     }
@@ -8667,59 +8256,14 @@ struct decimal {
       return std::nullopt;
     }
 
-    const decimal_detail::uint128_words product = decimal_detail::multiply_64x64(
-        decimal_detail::unsigned_magnitude(dividend0), decimal_detail::unsigned_magnitude(dividend1));
+    const __uint128_t product = static_cast<__uint128_t>(decimal_detail::unsigned_magnitude(dividend0)) *
+                                decimal_detail::unsigned_magnitude(dividend1);
+    if (product > static_cast<__uint128_t>(divisor_magnitude) * INT64_MAX) {
+      return std::nullopt;
+    }
     const std::int32_t quotient_sign = ((dividend0 < 0) == (dividend1 < 0)) == (divisor > 0) ? 1 : -1;
-    const decimal_detail::uint128_words maximum_dividend =
-        decimal_detail::multiply_64x64(divisor_magnitude, static_cast<std::uint64_t>(INT64_MAX));
-    if (product.high > maximum_dividend.high ||
-        (product.high == maximum_dividend.high && product.low > maximum_dividend.low)) {
-      return std::nullopt;
-    }
-
-#if DECIMAL_DETAIL_HAS_FAST_DIV128
-    if (product.high >= divisor_magnitude) {
-      return std::nullopt;
-    }
-    std::uint64_t remainder = 0;
-    const std::uint64_t quotient =
-        decimal_detail::divide_128_by_64(product.high, product.low, divisor_magnitude, &remainder);
-    if (quotient > static_cast<std::uint64_t>(INT64_MAX)) {
-      return std::nullopt;
-    }
-    std::int64_t qq = static_cast<std::int64_t>(quotient) * quotient_sign;
-    if (rm == round_mode::DOWN && scale == preferred_scale) {
-      return value_of(qq, scale);
-    }
-    if (remainder != 0) {
-      if (need_increment(static_cast<std::int64_t>(divisor_magnitude), rm, quotient_sign, qq,
-                         static_cast<std::int64_t>(remainder))) {
-        qq += quotient_sign;
-      }
-      return value_of(qq, scale);
-    }
-    // 余数为 0 时才 strip 尾随零
-    if (preferred_scale != scale) {
-      return create_and_strip_zeros_to_match_scale(qq, scale, preferred_scale);
-    }
-    return value_of(qq, scale);
-#else
-    return try_divide_and_round_128(static_cast<std::int64_t>(product.high), static_cast<std::int64_t>(product.low),
-                                    static_cast<std::int64_t>(divisor_magnitude), quotient_sign, scale, rm,
+    return try_divide_and_round_128(product, static_cast<std::int64_t>(divisor_magnitude), quotient_sign, scale, rm,
                                     preferred_scale);
-#endif
-  }
-
-  // 将负数 n 的二进制表示视为无符号被除数并除以正数 d
-  // 返回值 first 为余数,second 为商,支持最小负数且不依赖有符号溢出
-  static std::pair<std::int64_t, std::int64_t> div_rem_negative_long(std::int64_t n, std::int64_t d) {
-    assert(n < 0);
-    assert(d > 1);
-
-    const std::uint64_t dividend = static_cast<std::uint64_t>(n);
-    const std::uint64_t divisor = static_cast<std::uint64_t>(d);
-    return std::pair<std::int64_t, std::int64_t>(static_cast<std::int64_t>(dividend % divisor),
-                                                 static_cast<std::int64_t>(dividend / divisor));
   }
 
   // 返回 unscaled value 为 sign * 10^n 且具有指定 scale 的 decimal
@@ -8764,10 +8308,9 @@ struct decimal {
       return do_round(product, scale, mc);
     }
     const std::int32_t result_sign = (x < 0) == (y < 0) ? 1 : -1;
-    const decimal_detail::uint128_words wide_product =
-        decimal_detail::multiply_64x64(decimal_detail::unsigned_magnitude(x), decimal_detail::unsigned_magnitude(y));
-    if (auto res = do_round_128(static_cast<std::int64_t>(wide_product.high),
-                                static_cast<std::int64_t>(wide_product.low), result_sign, scale, mc)) {
+    const __uint128_t wide_product =
+        static_cast<__uint128_t>(decimal_detail::unsigned_magnitude(x)) * decimal_detail::unsigned_magnitude(y);
+    if (auto res = do_round_128(wide_product, result_sign, scale, mc)) {
       return std::move(*res);
     }
     decimal res = value_of(bigint::value_of(x).multiply(y), scale, 0);
@@ -8872,15 +8415,14 @@ struct decimal {
         return 1;
       }
       if (sdiff < 0) {
-        if (sdiff > INT32_MIN &&
-            (xs == INFLATED || (xs = long_mul_pow10(xs, static_cast<std::int32_t>((-sdiff)))) == INFLATED) &&
+        // 调整后的指数相同,scale 差即两个正 precision 的差,可用 int32_t 表示
+        if ((xs == INFLATED || (xs = long_mul_pow10(xs, static_cast<std::int32_t>(-sdiff))) == INFLATED) &&
             ys == INFLATED) {
           bigint rb = big_mul_pow10(static_cast<std::int32_t>((-sdiff)));
           return rb.compare_magnitude(val.int_val_);
         }
       } else {
-        if (sdiff <= INT32_MAX &&
-            (ys == INFLATED || (ys = long_mul_pow10(ys, static_cast<std::int32_t>((sdiff)))) == INFLATED) &&
+        if ((ys == INFLATED || (ys = long_mul_pow10(ys, static_cast<std::int32_t>(sdiff))) == INFLATED) &&
             xs == INFLATED) {
           bigint rb = val.big_mul_pow10(static_cast<std::int32_t>((sdiff)));
           return int_val_.compare_magnitude(rb);
@@ -8951,85 +8493,37 @@ struct decimal {
     return xs.compare_magnitude(big_mul_pow10(ys, raise));
   }
 
-  // 在操作数 precision 和 scale 差较小时尝试 compact 除法快速路径
-  // 返回 true 表示 result 已写入,否则调用方继续使用通用除法路径
+  // 在操作数 precision 和 scale 差较小时使用 compact 除法快速路径
+  // 调用方保证 0 < precision < 18 且 xscale <= yscale < 18
   static decimal divide_small_fast_path(std::int64_t xs, std::int32_t xscale, std::int64_t ys, std::int32_t yscale,
                                         std::int64_t preferred_scale, const math_context& mc) {
     const std::int32_t mcp = mc.precision();
     const round_mode rm = mc.get_rounding_mode();
 
-    // assert (xscale <= yscale) && (yscale < 18) && (mcp < 18)
-    const std::int32_t xraise = yscale - xscale;                                    // xraise >= 0
-    const std::int64_t scaled_x = (xraise == 0) ? xs : long_mul_pow10(xs, xraise);  // 此处不会溢出
-    decimal quotient;
-
-    const std::int32_t cmp = long_compare_magnitude(scaled_x, ys);
-    if (cmp > 0) {  // 满足约束 (b)
-      yscale -= 1;  // 即 divisor *= 10
-      const std::int32_t scl = check_scale_non_zero(preferred_scale + yscale - xscale + mcp);
-      if (check_scale_non_zero(static_cast<std::int64_t>((mcp)) + yscale - xscale) > 0) {
-        const std::int32_t raise = check_scale_non_zero(static_cast<std::int64_t>((mcp)) + yscale - xscale);
-        const std::int64_t scaled_xs = long_mul_pow10(xs, raise);
-        if (scaled_xs == INFLATED) {
-          std::optional<decimal> q;
-          if ((mcp - 1) >= 0 && (mcp - 1) < 19) {
-            q = try_multiply_divide_and_round(LONG_TEN_POWERS_TABLE[mcp - 1], scaled_x, ys, scl, rm,
-                                              check_scale_non_zero(preferred_scale));
-          }
-          if (!q.has_value()) {
-            const bigint rb = big_mul_pow10(scaled_x, mcp - 1);
-            quotient = divide_and_round(rb, ys, scl, rm, check_scale_non_zero(preferred_scale));
-          } else {
-            quotient = std::move(*q);
-          }
-        } else {
-          quotient = divide_and_round(scaled_xs, ys, scl, rm, check_scale_non_zero(preferred_scale));
-        }
-      } else {
-        const std::int32_t new_scale = check_scale_non_zero(static_cast<std::int64_t>((xscale)) - mcp);
-        // assert new_scale >= yscale
-        if (new_scale == yscale) {  // 简单情形
-          quotient = divide_and_round(xs, ys, scl, rm, check_scale_non_zero(preferred_scale));
-        } else {
-          const std::int32_t raise = check_scale_non_zero(static_cast<std::int64_t>((new_scale)) - yscale);
-          const std::int64_t scaled_ys = long_mul_pow10(ys, raise);
-          if (scaled_ys == INFLATED) {
-            const bigint rb = big_mul_pow10(ys, raise);
-            quotient = divide_and_round(bigint::value_of(xs), rb, scl, rm, check_scale_non_zero(preferred_scale));
-          } else {
-            quotient = divide_and_round(xs, scaled_ys, scl, rm, check_scale_non_zero(preferred_scale));
-          }
-        }
-      }
-    } else {
-      // abs(scaled_x) <= abs(ys), 结果为 "scaled_x * 10^mcp / ys"
-      const std::int32_t scl = check_scale_non_zero(preferred_scale + yscale - xscale + mcp);
-      if (cmp == 0) {
-        // abs(scaled_x) == abs(ys), 结果为 10^mcp 量级并带正确符号
-        quotient =
-            rounded_ten_power(((scaled_x < 0) == (ys < 0)) ? 1 : -1, mcp, scl, check_scale_non_zero(preferred_scale));
-      } else {
-        // abs(scaled_x) < abs(ys)
-        const std::int64_t scaled_xs = long_mul_pow10(scaled_x, mcp);
-        if (scaled_xs == INFLATED) {
-          std::optional<decimal> q;
-          if (mcp < 19) {
-            q = try_multiply_divide_and_round(LONG_TEN_POWERS_TABLE[mcp], scaled_x, ys, scl, rm,
-                                              check_scale_non_zero(preferred_scale));
-          }
-          if (!q.has_value()) {
-            const bigint rb = big_mul_pow10(scaled_x, mcp);
-            quotient = divide_and_round(rb, ys, scl, rm, check_scale_non_zero(preferred_scale));
-          } else {
-            quotient = std::move(*q);
-          }
-        } else {
-          quotient = divide_and_round(scaled_xs, ys, scl, rm, check_scale_non_zero(preferred_scale));
-        }
-      }
+    assert(xscale <= yscale && yscale < 18 && mcp > 0 && mcp < 18);
+    const auto scaled_x = long_mul_pow10(xs, yscale - xscale);
+    const auto cmp = long_compare_magnitude(scaled_x, ys);
+    const auto raise = cmp > 0 ? mcp - 1 : mcp;
+    const auto scl = check_scale_non_zero(preferred_scale + yscale - xscale + raise);
+    const auto preferred = check_scale_non_zero(preferred_scale);
+    if (cmp == 0) {
+      return rounded_ten_power((xs < 0) == (ys < 0) ? 1 : -1, mcp, scl, preferred);
     }
+    const auto numerator = long_mul_pow10(scaled_x, raise);
+    const auto quotient = numerator == INFLATED ? multiply_divide_and_round(LONG_TEN_POWERS_TABLE[raise], scaled_x, ys,
+                                                                            scl, rm, preferred)
+                                                : divide_and_round(numerator, ys, scl, rm, preferred);
     // 此处 doRound 仅影响 1000000000 这类情形
     return do_round_value(quotient, mc);
+  }
+
+  static decimal divide_by_scaled_divisor(std::int64_t x, std::int64_t y, std::int32_t raise, std::int32_t scale,
+                                          round_mode mode, std::int32_t preferred) {
+    const auto scaled = long_mul_pow10(y, raise);
+    if (scaled != INFLATED) {
+      return divide_and_round(x, scaled, scale, mode, preferred);
+    }
+    return divide_and_round(bigint::value_of(x), big_mul_pow10(y, raise), scale, mode, preferred);
   }
 
   // 将两个 compact decimal 表示 xs * 10^-xscale 与 ys * 10^-yscale 相除
@@ -9053,18 +8547,9 @@ struct decimal {
                                          : divide_and_round(scaled_xs, ys, scl, mc.get_rounding_mode(),
                                                             check_scale_non_zero(preferred_scale));
     } else {
-      std::int32_t new_scale = check_scale_non_zero(static_cast<std::int64_t>((xscale)) - mcp);
-      if (new_scale == yscale) {
-        quotient = divide_and_round(xs, ys, scl, mc.get_rounding_mode(), check_scale_non_zero(preferred_scale));
-      } else {
-        std::int32_t raise = check_scale_non_zero(static_cast<std::int64_t>((new_scale)) - yscale);
-        std::int64_t scaled_ys = long_mul_pow10(ys, raise);
-        quotient =
-            (scaled_ys == INFLATED)
-                ? divide_and_round(bigint::value_of(xs), big_mul_pow10(ys, raise), scl, mc.get_rounding_mode(),
-                                   check_scale_non_zero(preferred_scale))
-                : divide_and_round(xs, scaled_ys, scl, mc.get_rounding_mode(), check_scale_non_zero(preferred_scale));
-      }
+      const auto raise = check_scale_non_zero(static_cast<std::int64_t>(xscale) - mcp - yscale);
+      quotient =
+          divide_by_scaled_divisor(xs, ys, raise, scl, mc.get_rounding_mode(), check_scale_non_zero(preferred_scale));
     }
     return do_round_value(quotient, mc);
   }
@@ -9158,10 +8643,7 @@ struct decimal {
       return (scaled_xs != INFLATED) ? divide_and_round(scaled_xs, ys, scale, rm, scale)
                                      : divide_and_round(big_mul_pow10(xs, raise), ys, scale, rm, scale);
     }
-    std::int64_t scaled_ys = long_mul_pow10(ys, -raise);
-    return (scaled_ys != INFLATED)
-               ? divide_and_round(xs, scaled_ys, scale, rm, scale)
-               : divide_and_round(bigint::value_of(xs), big_mul_pow10(ys, -raise), scale, rm, scale);
+    return divide_by_scaled_divisor(xs, ys, check_scale_non_zero(-static_cast<std::int64_t>(raise)), scale, rm, scale);
   }
 
   // 对齐 bigint 被除数与 compact 除数,使商具有指定 scale
@@ -9223,11 +8705,9 @@ struct decimal {
 
   // 返回当前值的绝对值是否为 10 的整数次幂
   // 同时检查 unscaled value 和 scale 表示
-  static bool is_power_of_ten(std::int64_t v) {
-    if (v < 0) {
-      v = -v;
-    }
-    if (v <= 0) {
+  static bool is_power_of_ten(std::int64_t value) {
+    auto v = decimal_detail::unsigned_magnitude(value);
+    if (v == 0) {
       return false;
     }
     while (v % 10 == 0) v /= 10;
@@ -9337,11 +8817,9 @@ struct decimal {
               out += "0.00";
               eng_adjusted += 3;
               break;
-            case 3:
+            default:  // sig 只能为 1、2 或 3
               out += "0.0";
               eng_adjusted += 3;
-              break;
-            default:
               break;
           }
         } else if (sig >= coeff_len) {
@@ -9361,13 +8839,12 @@ struct decimal {
         }
         return out;
       }
-      if (adjusted != 0) {
-        out.push_back('E');
-        if (adjusted > 0) {
-          out.push_back('+');
-        }
-        out += std::to_string(adjusted);
+      // 此时 scale 为负或 adjusted 小于 -6,指数不可能为零
+      out.push_back('E');
+      if (adjusted > 0) {
+        out.push_back('+');
       }
+      out += std::to_string(adjusted);
     }
     return out;
   }
@@ -9378,7 +8855,7 @@ struct decimal {
     if (scale == 0) {
       return int_string;
     }
-    bool neg = !int_string.empty() && int_string[0] == '-';
+    const bool neg = int_string.front() == '-';
     const size_t digit_offset = neg ? 1u : 0u;
     const size_t digit_len = int_string.size() - digit_offset;
     std::int32_t precision = static_cast<std::int32_t>((digit_len));
@@ -9468,9 +8945,7 @@ struct decimal {
       if (result.scale_ == preferred_scale) {
         return result;
       }
-      if (result.scale_ > preferred_scale) {
-        return strip_zeros_to_match_scale(result.int_val_, result.int_compact_, result.scale_, preferred_scale);
-      }
+      // 舍入只能减小 scale,因此结果不超过两个输入的最大 scale
       std::int32_t precision_diff = mc.precision() - result.precision();
       std::int32_t scale_diff = preferred_scale - result.scale_;
       if (precision_diff >= scale_diff) {
@@ -9570,7 +9045,11 @@ struct decimal {
     } catch (const std::exception&) {
       throw std::runtime_error("non-terminating decimal expansion; no exact representable decimal result");
     }
-    if (preferred_scale > quotient.scale_) {
+    return pad_quotient(std::move(quotient), preferred_scale);
+  }
+
+  static decimal pad_quotient(decimal quotient, std::int32_t preferred_scale) {
+    if (quotient.scale_ < preferred_scale) {
       return quotient.set_scale(preferred_scale, round_mode::UNNECESSARY);
     }
     return quotient;
@@ -9648,9 +9127,6 @@ struct decimal {
     if (compare_magnitude(divisor) < 0) {
       return zero_value_of(preferred_scale);
     }
-    if (signum() == 0 && divisor.signum() != 0) {
-      return set_scale(preferred_scale, round_mode::UNNECESSARY);
-    }
     const std::int64_t scale_diff = static_cast<std::int64_t>((scale_)) - static_cast<std::int64_t>((divisor.scale_));
     std::int32_t max_digits = static_cast<std::int32_t>(
         (std::min<std::int64_t>(static_cast<std::int64_t>((precision())) +
@@ -9662,10 +9138,7 @@ struct decimal {
       quotient = quotient.set_scale(0, round_mode::DOWN);
       quotient = strip_zeros_to_match_scale(quotient.int_val_, quotient.int_compact_, quotient.scale_, preferred_scale);
     }
-    if (quotient.scale_ < preferred_scale) {
-      quotient = quotient.set_scale(preferred_scale, round_mode::UNNECESSARY);
-    }
-    return quotient;
+    return pad_quotient(std::move(quotient), preferred_scale);
   }
 
   // 返回 this / divisor 向零截断后的整数部分,mc 的舍入模式不影响结果
@@ -9771,13 +9244,18 @@ struct decimal {
   // 返回由未缩放值和 scale 共同计算的哈希值,保证 equals 相等的对象具有相同哈希值
   // 数值相等但 scale 不同的对象通常具有不同哈希值
   std::int32_t hash_code() const {
+    // 哈希按 32 位无符号整数回绕,与 Java 的 int 语义一致
+    std::uint32_t hash;
     if (int_compact_ != INFLATED) {
-      std::int64_t val2 = (int_compact_ < 0) ? -int_compact_ : int_compact_;
-      std::int32_t temp = static_cast<std::int32_t>(
-          ((static_cast<std::int32_t>((static_cast<std::uint64_t>((val2)) >> 32))) * 31 + (val2 & 0xffffffffLL)));
-      return 31 * ((int_compact_ < 0) ? -temp : temp) + scale_;
+      const auto magnitude = decimal_detail::unsigned_magnitude(int_compact_);
+      hash = 31U * static_cast<std::uint32_t>(magnitude >> 32) + static_cast<std::uint32_t>(magnitude);
+      if (int_compact_ < 0) {
+        hash = 0U - hash;
+      }
+    } else {
+      hash = static_cast<std::uint32_t>(int_val_.hash_code());
     }
-    return 31 * int_val_.hash_code() + scale_;
+    return static_cast<std::int32_t>(31U * hash + static_cast<std::uint32_t>(scale_));
   }
 
   // 返回 this 的绝对值并保留 scale,非负值直接返回等价副本
@@ -9830,8 +9308,7 @@ struct decimal {
       return (cv != INFLATED) ? value_of(cv, new_scale) : value_of(r, new_scale, 0);
     }
     bigint r = int_val_.pow(n);
-    std::int64_t cv = compact_val_for(r);
-    return (cv != INFLATED) ? value_of(cv, new_scale) : value_of(r, new_scale, 0);
+    return value_of(r, new_scale, 0);
   }
 
   // 按 ANSI X3.274-1996 算法返回 this 的 n 次幂,中间结果使用扩展精度并最终按 mc 舍入
@@ -9848,16 +9325,14 @@ struct decimal {
       return ONE;  // X3.274 中 x**0 == 1
     }
     const decimal lhs = *this;
-    math_context workmc = mc;  // 工作精度
     std::uint32_t mag = (n < 0) ? static_cast<std::uint32_t>((-static_cast<std::int64_t>((n))))
                                 : static_cast<std::uint32_t>((n));  // |n|
-    if (mc.precision() > 0) {
-      const std::int32_t elength = long_digit_length(static_cast<std::int64_t>((mag)));  // n 的十进制位数
-      if (elength > mc.precision()) {                                                    // X3.274 规则
-        throw std::invalid_argument("invalid operation");
-      }
-      workmc = math_context(mc.precision() + elength + 1, mc.get_rounding_mode());
+    const auto elength = long_digit_length(mag);
+    if (elength > mc.precision()) {
+      throw std::invalid_argument("invalid operation");
     }
+    const math_context workmc(check_scale_non_zero(static_cast<std::int64_t>(mc.precision()) + elength + 1),
+                              mc.get_rounding_mode());
     // 逐位平方-乘并忽略最高位,使用 std::uint32_t 保证 32 位回绕语义
     decimal acc = ONE;
     bool seenbit = false;
@@ -9926,13 +9401,10 @@ struct decimal {
         case round_mode::HALF_UP:
         case round_mode::HALF_DOWN:
         case round_mode::HALF_EVEN:
-          target_precision = original_precision * 2;
-          if (target_precision < 0) {
-            target_precision = INT32_MAX - 2;
-          }
+          target_precision = static_cast<std::int32_t>(std::min<std::int64_t>(2LL * original_precision, INT32_MAX - 2));
           break;
         default:
-          target_precision = original_precision;
+          target_precision = std::min(original_precision, INT32_MAX - 2);
           break;
       }
     }
@@ -9942,7 +9414,7 @@ struct decimal {
       const std::int32_t tmp_precision = std::max(guess_precision, std::max(target_precision + 2, working_precision));
       const math_context mc_tmp(tmp_precision, round_mode::HALF_EVEN);
       approx = ONE_HALF.multiply(approx.add(working.divide(approx, mc_tmp), mc_tmp), mc_tmp);
-      guess_precision *= 2;
+      guess_precision = saturate_long(2LL * guess_precision);
     } while (guess_precision < target_precision + 2);
 
     const round_mode target_rm = mc.get_rounding_mode();
@@ -10171,14 +9643,5 @@ inline decimal mutable_bigint::to_decimal(std::int32_t sign, std::int32_t scale)
   }
   return decimal(bigint(sign, to_int_array()), decimal::INFLATED, scale, 0);
 }
-
-#undef DECIMAL_DETAIL_HAS_FAST_DIV128
-#undef DECIMAL_DETAIL_HAS_MSVC_DIV128
-#undef DECIMAL_DETAIL_HAS_MSVC_INTRINSICS
-#undef DECIMAL_DETAIL_HAS_NATIVE_INT128
-#undef DECIMAL_DETAIL_HAS_OVERFLOW_BUILTINS
-#undef DECIMAL_DETAIL_HAS_BIT_BUILTINS
-#undef DECIMAL_DETAIL_HAS_BUILTIN
-#undef DECIMAL_DETAIL_INTRINSICS_DISABLED
 
 #endif  // DECIMAL_H_
