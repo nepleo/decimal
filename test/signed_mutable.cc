@@ -13,12 +13,12 @@ TEST(SignedMutableBigint, CopyAndMovePreserveSign) {
   signed_mutable_bigint moved(std::move(copy));
   EXPECT_EQ(moved.sign(), -1);
   EXPECT_EQ(moved.to_long(), 42u);
-  EXPECT_TRUE(copy.is_zero());
+  EXPECT_TRUE(copy.is_zero());  // NOLINT(bugprone-use-after-move)
   EXPECT_EQ(copy.sign(), 1);
   copy = std::move(assigned);
   EXPECT_EQ(copy.sign(), -1);
   EXPECT_EQ(copy.to_long(), 42u);
-  EXPECT_TRUE(assigned.is_zero());
+  EXPECT_TRUE(assigned.is_zero());  // NOLINT(bugprone-use-after-move)
   EXPECT_EQ(assigned.sign(), 1);
 }
 

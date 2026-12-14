@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="768" height="414.4" viewBox="0 0 960 518" role="img" aria-labelledby="title desc">
+  <title id="title">Decimal arithmetic and conversion times</title>
+  <desc id="desc">Mean nanoseconds per operation for four compact and four large-coefficient workloads. Each group uses its own linear scale. Full results in the following table.</desc>
+  <rect width="960" height="518" rx="14" fill="#f8fafc"/>
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, Arial, sans-serif" fill="#152d45">
+    <text x="26" y="36" font-size="23" font-weight="700" fill="#152d45">Mean time per operation</text>
+    <text x="26" y="62" font-size="15" font-weight="400" fill="#526880">Nanoseconds · lower is better</text>
+    <rect x="460" y="29" width="14" height="14" rx="3" fill="#007b71"/>
+    <text x="482" y="42" font-size="16" font-weight="600" fill="#152d45">decimal</text>
+    <rect x="585" y="29" width="14" height="14" rx="3" fill="#4567bb"/>
+    <text x="607" y="42" font-size="16" font-weight="600" fill="#152d45">Boost.Decimal</text>
+    <rect x="765" y="29" width="14" height="14" rx="3" fill="#b65717"/>
+    <text x="787" y="42" font-size="16" font-weight="600" fill="#152d45">Java BigDecimal</text>
+    <text x="138" y="105" font-size="18" font-weight="650" fill="#152d45">Compact</text>
+    <text x="26" y="164" font-size="17" font-weight="600" fill="#152d45">Parse</text>
+    <path d="M26 118H934" stroke="#d7e1eb"/>
+    <rect x="138" y="130" width="138.85" height="14" rx="3" fill="#007b71"/>
+    <text x="286" y="142" font-size="15" font-weight="550" fill="#152d45">9.25</text>
+    <rect x="138" y="152" width="290.00" height="14" rx="3" fill="#4567bb"/>
+    <text x="437" y="164" font-size="15" font-weight="550" fill="#152d45">19.32</text>
+    <rect x="138" y="174" width="220.35" height="14" rx="3" fill="#b65717"/>
+    <text x="367" y="186" font-size="15" font-weight="550" fill="#152d45">14.68</text>
+    <text x="26" y="252" font-size="17" font-weight="600" fill="#152d45">Format</text>
+    <path d="M26 206H934" stroke="#d7e1eb"/>
+    <rect x="138" y="218" width="290.00" height="14" rx="3" fill="#007b71"/>
+    <text x="437" y="230" font-size="15" font-weight="550" fill="#152d45">24.96</text>
+    <rect x="138" y="240" width="239.58" height="14" rx="3" fill="#4567bb"/>
+    <text x="387" y="252" font-size="15" font-weight="550" fill="#152d45">20.62</text>
+    <rect x="138" y="262" width="215.06" height="14" rx="3" fill="#b65717"/>
+    <text x="362" y="274" font-size="15" font-weight="550" fill="#152d45">18.51</text>
+    <text x="26" y="340" font-size="17" font-weight="600" fill="#152d45">Add</text>
+    <path d="M26 294H934" stroke="#d7e1eb"/>
+    <rect x="138" y="306" width="290.00" height="14" rx="3" fill="#007b71"/>
+    <text x="437" y="318" font-size="15" font-weight="550" fill="#152d45">4.87</text>
+    <rect x="138" y="328" width="285.24" height="14" rx="3" fill="#4567bb"/>
+    <text x="432" y="340" font-size="15" font-weight="550" fill="#152d45">4.79</text>
+    <rect x="138" y="350" width="253.68" height="14" rx="3" fill="#b65717"/>
+    <text x="401" y="362" font-size="15" font-weight="550" fill="#152d45">4.26</text>
+    <text x="26" y="428" font-size="17" font-weight="600" fill="#152d45">Subtract</text>
+    <path d="M26 382H934" stroke="#d7e1eb"/>
+    <rect x="138" y="394" width="290.00" height="14" rx="3" fill="#007b71"/>
+    <text x="437" y="406" font-size="15" font-weight="550" fill="#152d45">5.96</text>
+    <rect x="138" y="416" width="240.86" height="14" rx="3" fill="#4567bb"/>
+    <text x="388" y="428" font-size="15" font-weight="550" fill="#152d45">4.95</text>
+    <rect x="138" y="438" width="213.61" height="14" rx="3" fill="#b65717"/>
+    <text x="361" y="450" font-size="15" font-weight="550" fill="#152d45">4.39</text>
+    <text x="552" y="105" font-size="18" font-weight="650" fill="#152d45">Inflated</text>
+    <rect x="552" y="130" width="290.00" height="14" rx="3" fill="#007b71"/>
+    <text x="851" y="142" font-size="15" font-weight="550" fill="#152d45">266.42</text>
+    <rect x="552" y="152" width="106.11" height="14" rx="3" fill="#4567bb"/>
+    <text x="667" y="164" font-size="15" font-weight="550" fill="#152d45">97.48</text>
+    <rect x="552" y="174" width="175.82" height="14" rx="3" fill="#b65717"/>
+    <text x="737" y="186" font-size="15" font-weight="550" fill="#152d45">161.52</text>
+    <rect x="552" y="218" width="290.00" height="14" rx="3" fill="#007b71"/>
+    <text x="851" y="230" font-size="15" font-weight="550" fill="#152d45">374.43</text>
+    <rect x="552" y="240" width="101.55" height="14" rx="3" fill="#4567bb"/>
+    <text x="663" y="252" font-size="15" font-weight="550" fill="#152d45">131.12</text>
+    <rect x="552" y="262" width="257.49" height="14" rx="3" fill="#b65717"/>
+    <text x="818" y="274" font-size="15" font-weight="550" fill="#152d45">332.46</text>
+    <rect x="552" y="306" width="290.00" height="14" rx="3" fill="#007b71"/>
+    <text x="851" y="318" font-size="15" font-weight="550" fill="#152d45">112.62</text>
+    <rect x="552" y="328" width="17.79" height="14" rx="3" fill="#4567bb"/>
+    <text x="579" y="340" font-size="15" font-weight="550" fill="#152d45">6.91</text>
+    <rect x="552" y="350" width="61.47" height="14" rx="3" fill="#b65717"/>
+    <text x="622" y="362" font-size="15" font-weight="550" fill="#152d45">23.87</text>
+    <rect x="552" y="394" width="290.00" height="14" rx="3" fill="#007b71"/>
+    <text x="851" y="406" font-size="15" font-weight="550" fill="#152d45">160.89</text>
+    <rect x="552" y="416" width="12.40" height="14" rx="3" fill="#4567bb"/>
+    <text x="573" y="428" font-size="15" font-weight="550" fill="#152d45">6.88</text>
+    <rect x="552" y="438" width="42.09" height="14" rx="3" fill="#b65717"/>
+    <text x="603" y="450" font-size="15" font-weight="550" fill="#152d45">23.35</text>
+    <text x="26" y="498" font-size="14" font-weight="400" fill="#526880">Each group of three bars has its own scale.  ·  Apple M1 Pro  ·  2026-12-13</text>
+  </g>
+</svg>

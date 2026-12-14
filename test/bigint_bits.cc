@@ -12,6 +12,9 @@ TEST(BigintBit, ShiftOperations) {
   EXPECT_EQ(bigint("-9").shift_right(1).to_string(), "-5");
   EXPECT_EQ(bigint("3").shift_left(-1).to_string(), "1");
   EXPECT_EQ(bigint("3").shift_right(-2).to_string(), "12");
+  EXPECT_EQ(bigint("4294967296").shift_right_impl(-1).signum(), 0);
+  EXPECT_EQ(bigint::ONE.shift_left(INT32_MIN).signum(), 0);
+  EXPECT_EQ(bigint("-5").shift_left(INT32_MIN).to_int(), -1);
 }
 
 TEST(BigintBit, LogicalOperations) {

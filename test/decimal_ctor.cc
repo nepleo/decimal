@@ -7,8 +7,21 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 namespace {
+
+// Require direct construction from raw values while preserving copy and move semantics.
+static_assert(std::is_constructible_v<decimal, std::int32_t> && !std::is_convertible_v<std::int32_t, decimal>);
+static_assert(std::is_constructible_v<decimal, std::int64_t> && !std::is_convertible_v<std::int64_t, decimal>);
+static_assert(std::is_constructible_v<decimal, bigint> && !std::is_convertible_v<bigint, decimal>);
+static_assert(!std::is_convertible_v<double, decimal>);
+static_assert(!std::is_convertible_v<const char*, decimal>);
+static_assert(!std::is_convertible_v<std::string, decimal>);
+static_assert(!std::is_convertible_v<std::string_view, decimal>);
+static_assert(!std::is_convertible_v<std::int32_t, math_context>);
+static_assert(std::is_convertible_v<const decimal&, decimal>);
+static_assert(std::is_convertible_v<decimal&&, decimal>);
 
 TEST(DecimalConstructor, DefaultConstructor) {
   const decimal value;

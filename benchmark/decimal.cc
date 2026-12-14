@@ -32,7 +32,7 @@ Values inputs(const Text& text, Storage storage) {
 
 // Validate every decimal result before timing, including in Release builds.
 template <class Operation>
-void measure(const std::string& name, Storage output, Operation operation) {
+void measure(const std::string& name, Storage output, const Operation& operation) {
   if constexpr (std::is_same_v<std::invoke_result_t<Operation, size_t>, decimal>) {
     for (size_t i = 0; i < std::tuple_size_v<Values>; ++i) check_storage(operation(i), output, name);
   }

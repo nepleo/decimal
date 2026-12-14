@@ -80,7 +80,7 @@ TEST(BigintInternal, MontgomeryThresholdAndSquareChecks) {
   wide_modulus[len - 1] = 1;
   const std::uint64_t wide_n0 =
       (wide_modulus[len - 1] & 0xffffffffULL) | (static_cast<std::uint64_t>(wide_modulus[len - 2]) << 32);
-  const std::uint64_t wide_inv = std::uint64_t(0) - mutable_bigint::inverse_mod64(wide_n0);
+  const std::uint64_t wide_inv = std::uint64_t{0} - mutable_bigint::inverse_mod64(wide_n0);
   EXPECT_GT(bigint::montgomery_multiply(wide_left, wide_right, wide_modulus, len, wide_inv, nullptr).length(), 0);
   EXPECT_GT(bigint::montgomery_square(wide_left, wide_modulus, len, wide_inv, nullptr).length(), 0);
 
@@ -103,7 +103,7 @@ TEST(BigintInternal, MontgomeryThresholdAndSquareChecks) {
   const jarray<std::uint32_t> small_left{0, 3};
   const jarray<std::uint32_t> small_right{0, 5};
   const jarray<std::uint32_t> small_modulus{0, 7};
-  const std::uint64_t small_inv = std::uint64_t(0) - mutable_bigint::inverse_mod64(small_modulus[1]);
+  const std::uint64_t small_inv = std::uint64_t{0} - mutable_bigint::inverse_mod64(small_modulus[1]);
   EXPECT_GT(bigint::montgomery_multiply(small_left, small_right, small_modulus, 2, small_inv, &buffer).length(), 0);
   jarray<std::uint32_t> short_buf(1);
   EXPECT_THROW(bigint::montgomery_multiply(small_left, small_right, small_modulus, 2, small_inv, &short_buf),
@@ -135,7 +135,7 @@ TEST(BigintInternal, MontgomeryThresholdAndSquareChecks) {
   const auto mont = [](const jarray<std::uint32_t>& mod) {
     const std::uint64_t n0 = (mod[mod.length() - 1] & 0xffffffffULL) |
                              (static_cast<std::uint64_t>(mod[mod.length() - 2]) << 32);
-    return std::uint64_t(0) - mutable_bigint::inverse_mod64(n0);
+    return std::uint64_t{0} - mutable_bigint::inverse_mod64(n0);
   };
   jarray<std::uint32_t> into(4);
   const jarray<std::uint32_t> mid_left{0u, 3u};

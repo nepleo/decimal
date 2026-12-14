@@ -108,7 +108,7 @@ TEST(BigintDivision, BurnikelAddBackAndShortQuotientBuffer) {
   const bigint b2 = bigint::ONE.shift_left(32).add(bigint("5"));
   const bigint b1 = bigint::ONE.shift_left(32).add(bigint("7"));
   const bigint b = b1.shift_left(32).add(b2);
-  const bigint a12 = b1;  // equal high half => saturated q
+  const bigint& a12 = b1;  // equal high half => saturated q
   const bigint a = a12.shift_left(32).add(bigint("3")).shift_left(32).add(bigint("9"));
   mutable_bigint q3;
   mutable_bigint r3 = a.to_mutable().divide3n2n(b.to_mutable(), q3);

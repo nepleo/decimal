@@ -86,7 +86,7 @@ TEST(JArray, CopyAndMove) {
   jarray<std::int32_t> moved(std::move(source));
   EXPECT_TRUE(equals(moved, {9, 8, 3}));
   EXPECT_TRUE(moved.data() == source_data);
-  EXPECT_TRUE(source.empty());
+  EXPECT_TRUE(source.empty());  // NOLINT(bugprone-use-after-move)
   EXPECT_TRUE(source.data() == nullptr);
 
   jarray<std::int32_t> move_assigned{4, 5};
@@ -94,7 +94,7 @@ TEST(JArray, CopyAndMove) {
   move_assigned = std::move(moved);
   EXPECT_TRUE(equals(move_assigned, {9, 8, 3}));
   EXPECT_TRUE(move_assigned.data() == moved_data);
-  EXPECT_TRUE(moved.empty());
+  EXPECT_TRUE(moved.empty());  // NOLINT(bugprone-use-after-move)
   EXPECT_TRUE(moved.data() == nullptr);
 
   std::int32_t* move_assigned_data = move_assigned.data();
@@ -213,8 +213,7 @@ TEST(JArray, EmptyConstEndAndWordSelfAssign) {
   EXPECT_TRUE(blank.copy_of(0).empty());
   EXPECT_TRUE(blank.copy_of_range(0, 0).empty());
   EXPECT_EQ(blank.copy_of_range(0, 2).length(), 2);
-  jarray<std::int32_t> copied(blank);
-  EXPECT_TRUE(copied.empty());
+  EXPECT_TRUE(jarray<std::int32_t>(blank).empty());
   const std::initializer_list<std::int32_t> none{};
   jarray<std::int32_t> from_empty(none);
   EXPECT_TRUE(from_empty.empty());

@@ -387,7 +387,7 @@ TEST(BigintArithmetic, CoverageHolesBatch3) {
     }
     const std::uint64_t n0 =
         (mod[len - 1] & 0xffffffffULL) | (static_cast<std::uint64_t>(mod[len - 2]) << 32);
-    const std::uint64_t inv = std::uint64_t(0) - mutable_bigint::inverse_mod64(n0);
+    const std::uint64_t inv = std::uint64_t{0} - mutable_bigint::inverse_mod64(n0);
     jarray<std::uint32_t> prod = bigint::multiply_to_len(a, len, a, len, nullptr);
     EXPECT_GT(bigint::mont_reduce(prod, mod, len, static_cast<std::uint32_t>(inv)).length(), 0);
     EXPECT_GT(bigint::montgomery_multiply(a, a, mod, len, inv, nullptr).length(), 0);

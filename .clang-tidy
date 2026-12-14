@@ -1,0 +1,35 @@
+# Whitelist only checks that catch real bugs / overflow / API pitfalls.
+# Style noise from the Java BigDecimal/BigInteger port is intentionally off.
+#
+# Disabled on purpose (do not re-enable without a cleanup plan):
+# - modernize-use-auto / modernize-use-trailing-return-type / modernize-use-nodiscard
+# - misc-const-correctness / readability-non-const-parameter /
+#   readability-avoid-const-params-in-decls
+# - readability-identifier-length / readability-magic-numbers /
+#   cppcoreguidelines-avoid-magic-numbers
+# - bugprone-signed-bitwise (Java port; limbs are migrating to unsigned gradually)
+# - bugprone-easily-swappable-parameters / bugprone-throwing-static-initialization
+# - cppcoreguidelines-pro-bounds-* / readability-redundant-parentheses
+# - cert-msc51-cpp / bugprone-random-generator-seed (Miller-Rabin needs entropy)
+Checks: >-
+  -*,
+  clang-diagnostic-*,
+  google-explicit-constructor,
+  google-readability-casting,
+  readability-implicit-bool-conversion,
+  bugprone-implicit-widening-of-multiplication-result,
+  bugprone-narrowing-conversions,
+  bugprone-misplaced-widening-cast,
+  bugprone-sizeof-expression,
+  bugprone-use-after-move,
+  bugprone-integer-division,
+  bugprone-incorrect-roundings,
+  bugprone-suspicious-memset-usage,
+  bugprone-undefined-memory-manipulation,
+  bugprone-assignment-in-if-condition,
+  bugprone-inc-dec-in-conditions,
+  performance-implicit-conversion-in-loop,
+  performance-unnecessary-copy-initialization,
+  performance-unnecessary-value-param
+HeaderFilterRegex: 'include/decimal/.*'
+FormatStyle: file

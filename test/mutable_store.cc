@@ -51,10 +51,10 @@ TEST(MutableBigintStorage, CopyAndMoveAreIndependent) {
   source.set_int(0, 2);
   EXPECT_TRUE(copy.is_one());
   mutable_bigint moved(std::move(copy));
-  EXPECT_TRUE(copy.is_zero());
+  EXPECT_TRUE(copy.is_zero());  // NOLINT(bugprone-use-after-move)
   EXPECT_TRUE(moved.is_one());
   source = std::move(moved);
-  EXPECT_TRUE(moved.is_zero());
+  EXPECT_TRUE(moved.is_zero());  // NOLINT(bugprone-use-after-move)
   EXPECT_EQ(source.get_magnitude_array().length(), 1);
   source.reset();
   EXPECT_TRUE(source.is_zero());

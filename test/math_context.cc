@@ -20,10 +20,10 @@ TEST(MathContext, CopyAndMove) {
   math_context copy(0);
   copy = source;
   math_context moved(std::move(source));
-  EXPECT_EQ(source, math_context::UNLIMITED);
+  EXPECT_EQ(source, math_context::UNLIMITED);  // NOLINT(bugprone-use-after-move)
   EXPECT_EQ(moved, copy);
   source = std::move(moved);
-  EXPECT_EQ(moved, math_context::UNLIMITED);
+  EXPECT_EQ(moved, math_context::UNLIMITED);  // NOLINT(bugprone-use-after-move)
   EXPECT_EQ(source, math_context::DECIMAL64);
   EXPECT_EQ(source.hash_code(), copy.hash_code());
   math_context self(4, round_mode::DOWN);
@@ -31,5 +31,5 @@ TEST(MathContext, CopyAndMove) {
   EXPECT_EQ(self, math_context(4, round_mode::DOWN));
   math_context& alias = self;
   alias = std::move(self);
-  EXPECT_EQ(self, math_context(4, round_mode::DOWN));
+  EXPECT_EQ(self, math_context(4, round_mode::DOWN));  // NOLINT(bugprone-use-after-move)
 }

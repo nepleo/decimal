@@ -19,14 +19,17 @@ Three items at 19.99 each, with 7.5% tax rounded once to cents using half-even r
 #include <iostream>
 
 int main() {
-  const auto subtotal = decimal("19.99").multiply(decimal(3));
-  const auto tax = subtotal.multiply(decimal("0.075")).set_scale(2, round_mode::HALF_EVEN);
+  const decimal subtotal = decimal("19.99").multiply(decimal(3));
+  const decimal tax = subtotal.multiply(decimal("0.075")).set_scale(2, round_mode::HALF_EVEN);
   std::cout << subtotal.add(tax).to_plain_string() << '\n';  // 64.47
 }
 ```
 
 Use strings for exact decimal literals. `decimal(0.1)` preserves the exact value of the binary `double`.  
 精确输入请用 `decimal("0.1")`。传入 `double` 时，构造函数会保留该二进制浮点数的实际值。
+
+Construct numbers explicitly, including function arguments. Use `decimal price(42)` or `price.add(decimal(3))`.<br>
+数值类型需要显式构造。原来的 `decimal price = 42` 和 `price.add(3)` 请分别改为 `decimal price(42)` 和 `price.add(decimal(3))`。
 
 | Task / 场景 | Expression / 调用 | Result / 结果 |
 | --- | --- | --- |
@@ -74,8 +77,12 @@ The benchmark checks the storage of decimal operands and results before timing. 
 
 ### Cross-library (ns/op, lower is better) / 三方对比
 
-Machine / 机器: Apple M1 Pro, macOS 13.7.8 · Unit / 单位: **ns/op** (mean; lower is better / 越低越好)  
-Libraries / 库: this repo `decimal` · Boost.Decimal 1.93.0 · Java `BigDecimal` (JMH)
+2026-12-13 · Apple M1 Pro · macOS 13.7.8 · Boost.Decimal 1.93.0 · Java BigDecimal
+
+![Mean time for parsing, formatting, addition and subtraction by storage type](benchmark/comparison.svg)
+
+Each group of three bars has its own scale. The table reports mean **ns/op** from Google Benchmark (CPU time) and JMH (elapsed time). Boost uses fixed precision, so some products are rounded.<br>
+每组三根柱子共用一个刻度。表中为每次操作的平均纳秒数，C++ 取 Google Benchmark 的 CPU 时间，Java 取 JMH 的耗时。Boost 使用固定精度，部分乘积会舍入。
 
 | Op | decimal | Boost.Decimal | Java BigDecimal |
 | --- | ---: | ---: | ---: |
@@ -119,4 +126,11 @@ Libraries / 库: this repo `decimal` · Boost.Decimal 1.93.0 · Java `BigDecimal
 | `Promote/Add` | 76.85 | 12.86 | 9.17 |
 | `Promote/Multiply` | 90.28 | 11.88 | 10.67 |
 
-ns/op (lower is better). Compact ≈ int64 coefficient; Inflated ≈ heap bigint / decimal128.
+To run a subset, install Google Benchmark and filter by storage and operation.<br>
+安装 Google Benchmark 后，可按存储方式和操作筛选用例。
+
+```sh
+cmake -S . -B build/bench -DCMAKE_BUILD_TYPE=Release -DDECIMAL_BUILD_BENCHMARKS=ON
+cmake --build build/bench --target decimal_benchmarks --parallel
+build/bench/benchmark/decimal_benchmarks --benchmark_filter='^(Compact|Inflated)/(Add|Multiply)$'
+```

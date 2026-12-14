@@ -3,10 +3,40 @@
 #include <decimal/decimal.h>
 
 #include <cstdint>
+#include <initializer_list>
 #include <random>
 #include <string>
+#include <type_traits>
 
 namespace {
+
+using Words = jarray<std::uint32_t>;
+static_assert(!std::is_convertible_v<std::int32_t, Words>);
+static_assert(!std::is_convertible_v<std::initializer_list<std::uint32_t>, Words>);
+static_assert(!std::is_convertible_v<std::uint32_t, mutable_bigint>);
+static_assert(!std::is_convertible_v<const Words&, mutable_bigint>);
+static_assert(!std::is_convertible_v<Words&&, mutable_bigint>);
+static_assert(!std::is_convertible_v<bigint, mutable_bigint>);
+static_assert(!std::is_convertible_v<std::uint32_t, signed_mutable_bigint>);
+static_assert(!std::is_convertible_v<mutable_bigint, signed_mutable_bigint>);
+static_assert(!std::is_convertible_v<std::int64_t, bigint>);
+static_assert(!std::is_convertible_v<std::string, bigint>);
+static_assert(!std::is_convertible_v<const Words&, bigint>);
+static_assert(!std::is_convertible_v<Words&&, bigint>);
+static_assert(!std::is_convertible_v<jarray<std::uint8_t>, bigint>);
+static_assert(std::is_convertible_v<const bigint&, bigint>);
+static_assert(std::is_convertible_v<bigint&&, bigint>);
+
+TEST(BigintConstructor, DigitGroupBounds) {
+  EXPECT_EQ(bigint::parse_group("xFfFfFfFfy", 1, 9, 16), UINT32_MAX);
+  EXPECT_EQ(bigint::parse_int_decimal("4294967295", 0, 10), UINT32_MAX);
+  EXPECT_THROW(bigint::parse_group("100000000", 0, 9, 16), std::invalid_argument);
+  EXPECT_THROW(bigint::parse_int_decimal("4294967296", 0, 10), std::invalid_argument);
+  EXPECT_THROW(bigint::parse_group("1fZ", 0, 3, 16), std::invalid_argument);
+  EXPECT_THROW(bigint::parse_group("12", 1, 1, 10), std::invalid_argument);
+  EXPECT_EQ(bigint::uint64_to_string(UINT64_MAX, 2), std::string(64, '1'));
+  EXPECT_EQ(bigint::uint64_to_string(0, 36), "0");
+}
 
 TEST(BigintConstructor, IntegerAndStringConstructors) {
   EXPECT_EQ(bigint().to_string(), "0");
